@@ -58,7 +58,8 @@ function Cell(props: {
 }
 
 export default function LedgerTab({ ledger, setLedger, settled, year, isOwner, reload }: Props) {
-  const coaches = ledger.coaches.filter(c => c.is_active)
+  // 수업이 종료된 강사도 지난 결제 내역을 볼 수 있게 목록에 남긴다 (이름 옆에 '종료' 표시)
+  const coaches = ledger.coaches
   const [coachId, setCoachId] = useState(coaches[0]?.id ?? '')
   const [editKey, setEditKey] = useState<string | null>(null)
   const [query, setQuery] = useState('')
@@ -180,7 +181,7 @@ export default function LedgerTab({ ledger, setLedger, settled, year, isOwner, r
       <div className="fee-bar">
         {coaches.map(c => (
           <button key={c.id} className={'fee-pill' + (c.id === coach.id ? ' on' : '')} onClick={() => { setCoachId(c.id); setEditKey(null) }}>
-            {c.name}
+            {c.name}{c.is_active ? '' : ' (종료)'}
           </button>
         ))}
         {isOwner && <button className="fee-pill" onClick={addCoach}>+ 강사</button>}

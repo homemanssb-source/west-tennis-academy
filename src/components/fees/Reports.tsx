@@ -237,7 +237,8 @@ export function PayslipTab({ ledger, settled, year, defaultMonth }: { ledger: Le
 }
 
 export function PayersTab({ ledger, year, defaultMonth }: { ledger: Ledger; year: number; defaultMonth: number }) {
-  const coaches = ledger.coaches.filter(c => c.is_active)
+  // 수업이 종료된 강사도 지난 결제 내역을 볼 수 있게 목록에 남긴다 (이름 옆에 '종료' 표시)
+  const coaches = ledger.coaches
   const [coachId, setCoachId] = useState(coaches[0]?.id ?? '')
   const [month, setMonth] = useState(defaultMonth)
   const coach = coaches.find(c => c.id === coachId) ?? coaches[0]
@@ -255,7 +256,7 @@ export function PayersTab({ ledger, year, defaultMonth }: { ledger: Ledger; year
     <div>
       <div className="fee-bar">
         {coaches.map(c => (
-          <button key={c.id} className={'fee-pill' + (c.id === coach.id ? ' on' : '')} onClick={() => setCoachId(c.id)}>{c.name}</button>
+          <button key={c.id} className={'fee-pill' + (c.id === coach.id ? ' on' : '')} onClick={() => setCoachId(c.id)}>{c.name}{c.is_active ? '' : ' (종료)'}</button>
         ))}
         <MonthPicker month={month} setMonth={setMonth} />
       </div>
