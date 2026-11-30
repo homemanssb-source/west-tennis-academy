@@ -8,8 +8,8 @@ export default async function PaymentHomePage() {
   if (!session || !['owner','payment'].includes(session.role)) redirect('/auth/payment')
 
   const menus = [
-    { emoji: '🗓️', label: '주간 시간표', sub: '수업 넣고 빼기 · 강사별 빈 시간 찾기', href: '/payment/timetable' },
-    { emoji: '💰', label: '강사료 장부', sub: '회원결제 입력 · 결제자목록 · 지급명세서', href: '/payment/fees' },
+    { emoji: '🗓️', label: '주간 시간표', sub: '수업 시간표 · 결제 여부 확인 · 빈 시간 찾기', href: '/payment/timetable' },
+    { emoji: '🧾', label: '결제 입력', sub: '선생님·회원 검색 → 금액 입력 · 영수증 첨부', href: '/payment/entry' },
   ]
 
   return (

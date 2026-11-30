@@ -7,7 +7,7 @@ const MARKS = ['stopped', 'none', 'group']
 
 // 결제 셀 저장. value 가 null 이면 빈칸으로(행 삭제).
 export async function PUT(req: NextRequest) {
-  const g = await requireRole('owner', 'payment')
+  const g = await requireRole('owner')
   if (g instanceof NextResponse) return g
 
   const b = await req.json().catch(() => null)

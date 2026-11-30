@@ -1,0 +1,67 @@
+/**
+ * 시간표에 적힌 이름과 장부 회원명을 맞춰 보는 규칙.
+ * 장부에는 "남다름/우람", "김로아/로한", "이 율", "정용우가족", "김동균(지은 부)" 처럼
+ * 여러 명이 한 줄이거나 띄어쓰기·꼬리말이 섞여 있다.
+ */
+
+export const normName = (s: string) => s.replace(/\s+/g, '')
+
+/** 괄호와 꼬리말(가족·부부·티켓 등, 시간표의 "문호건 부")을 뗀 기본 이름 */
+export function baseName(s: string): string {
+  return normName(
+    s.replace(/\(.*?\)/g, '').replace(/\s+(부|모)$/, ''),
+  ).replace(/(자녀티켓|가족|부부|티켓|엄마|아빠)$/, '')
+}
+
+/** 장부 회원명 하나가 가리킬 수 있는 이름들: 전체, '/' 로 나눈 각 이름, 성을 생략한 이름에 성을 붙인 것 */
+export function nameKeys(ledgerName: string): string[] {
+  const full = normName(ledgerName)
+  const keys = new Set([full])
+  const parts = full.split('/').filter(Boolean)
+  if (parts.length > 1) {
+    const surname = parts[0][0]
+    for (const p of parts) {
+      keys.add(p)
+      if (p.length === 2) keys.add(surname + p)   // "남다름/우람" → "남우람", "김로아/로한" → "김로한"
+    }
+    if (parts[0].length === 3) keys.add(parts[0].slice(1) + '/' + parts.slice(1).join('/'))   // "다름/우람"
+  }
+  return Array.from(keys)
+}
+
+export type PayState = 'paid' | 'unpaid' | 'unknown'
+
+export interface LedgerPerson { coach_id: string; name: string; paid: boolean }
+
+/**
+ * 강사·이름으로 결제 여부를 찾는 함수를 만든다.
+ * 정확히 같은 이름을 먼저 찾고, 없으면 꼬리말을 뗀 기본 이름으로 찾는다.
+ * 같은 강사 장부에 있으면 그것만, 없으면 다른 강사 장부도 본다.
+ */
+export function makePayLookup(people: LedgerPerson[]) {
+  const exact = new Map<string, LedgerPerson[]>()
+  const loose = new Map<string, LedgerPerson[]>()
+  const put = (map: Map<string, LedgerPerson[]>, k: string, p: LedgerPerson) => {
+    const list = map.get(k)
+    if (list) list.push(p)
+    else map.set(k, [p])
+  }
+  for (const p of people) {
+    for (const k of nameKeys(p.name)) put(exact, k, p)
+    const b = baseName(p.name)
+    if (b) put(loose, b, p)
+  }
+  return (coachId: string, name: string): PayState => {
+    const hits = exact.get(normName(name)) ?? loose.get(baseName(name))
+    if (!hits || hits.length === 0) return 'unknown'
+    const own = hits.filter(h => h.coach_id === coachId)
+    return (own.length ? own : hits).some(h => h.paid) ? 'paid' : 'unpaid'
+  }
+}
+
+/** 한 칸(여러 명 가능)의 상태: 한 명이라도 미결제면 미결제, 모두 결제면 결제, 장부에 없는 이름뿐이면 unknown */
+export function cellState(states: PayState[]): PayState {
+  if (states.includes('unpaid')) return 'unpaid'
+  if (states.includes('paid')) return 'paid'
+  return 'unknown'
+}

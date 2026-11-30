@@ -23,7 +23,7 @@ function clean(b: Record<string, unknown>) {
 }
 
 export async function GET(req: NextRequest) {
-  const g = await requireRole('owner', 'payment')
+  const g = await requireRole('owner')
   if (g instanceof NextResponse) return g
   const year = parseInt(req.nextUrl.searchParams.get('year') ?? '', 10) || new Date().getFullYear()
   const { data, error } = await supabaseAdmin.from('fee_deposits').select(COLS)
@@ -33,7 +33,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const g = await requireRole('owner', 'payment')
+  const g = await requireRole('owner')
   if (g instanceof NextResponse) return g
   const b = await req.json().catch(() => null)
   const row = clean(b ?? {})
@@ -45,7 +45,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  const g = await requireRole('owner', 'payment')
+  const g = await requireRole('owner')
   if (g instanceof NextResponse) return g
   const b = await req.json().catch(() => null)
   if (!b?.id) return fail('잘못된 요청입니다')
@@ -57,7 +57,7 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const g = await requireRole('owner', 'payment')
+  const g = await requireRole('owner')
   if (g instanceof NextResponse) return g
   const id = req.nextUrl.searchParams.get('id')
   if (!id) return fail('잘못된 요청입니다')

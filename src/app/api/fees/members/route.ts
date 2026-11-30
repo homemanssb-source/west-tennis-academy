@@ -3,7 +3,7 @@ import { supabaseAdmin } from '@/lib/supabase-admin'
 import { requireRole } from '@/lib/authz'
 import { ok, fail } from '@/lib/respond'
 
-// 회원 행 추가 (해당 강사 목록의 맨 아래)
+// 회원 행 추가 (해당 강사 목록의 맨 아래). 결제담당도 신규 회원은 추가할 수 있다.
 export async function POST(req: NextRequest) {
   const g = await requireRole('owner', 'payment')
   if (g instanceof NextResponse) return g
@@ -22,7 +22,7 @@ export async function POST(req: NextRequest) {
 
 // 이름 변경 / 담당 강사 이동
 export async function PATCH(req: NextRequest) {
-  const g = await requireRole('owner', 'payment')
+  const g = await requireRole('owner')
   if (g instanceof NextResponse) return g
   const b = await req.json().catch(() => null)
   if (!b?.id) return fail('잘못된 요청입니다')
@@ -40,7 +40,7 @@ export async function PATCH(req: NextRequest) {
 
 // 회원 행 삭제 (모든 연도의 결제 기록도 함께 삭제됨)
 export async function DELETE(req: NextRequest) {
-  const g = await requireRole('owner', 'payment')
+  const g = await requireRole('owner')
   if (g instanceof NextResponse) return g
   const id = req.nextUrl.searchParams.get('id')
   if (!id) return fail('잘못된 요청입니다')

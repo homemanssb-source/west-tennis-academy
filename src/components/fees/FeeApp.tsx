@@ -6,9 +6,11 @@ import { Ledger, settleAll } from '@/lib/feeCalc'
 import LedgerTab from './LedgerTab'
 import { DashboardTab, PayslipTab, PayersTab, ProfitTab } from './Reports'
 import DepositsTab from './DepositsTab'
+import EntriesTab from './EntriesTab'
 
 const TABS = [
   { key: 'ledger',   label: '회원결제' },
+  { key: 'entries',  label: '입력내역' },
   { key: 'payers',   label: '결제자목록' },
   { key: 'payslip',  label: '지급명세서' },
   { key: 'dash',     label: '통합대시보드' },
@@ -90,6 +92,7 @@ export default function FeeApp({ home, isOwner }: { home: string; isOwner: boole
         {ledger && tab === 'ledger' && (
           <LedgerTab ledger={ledger} setLedger={setLedger} settled={settled} year={year} isOwner={isOwner} reload={reload} />
         )}
+        {ledger && tab === 'entries' && <EntriesTab year={year} defaultMonth={defaultMonth} reload={reload} />}
         {ledger && tab === 'payers' && <PayersTab ledger={ledger} year={year} defaultMonth={defaultMonth} />}
         {ledger && tab === 'payslip' && <PayslipTab ledger={ledger} settled={settled} year={year} defaultMonth={defaultMonth} />}
         {ledger && tab === 'dash' && <DashboardTab ledger={ledger} settled={settled} />}

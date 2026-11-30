@@ -6,7 +6,7 @@ import { STEP } from '@/lib/timetable'
 
 // 강사 요일별 근무시간 저장
 export async function PUT(req: NextRequest) {
-  const g = await requireRole('owner', 'payment')
+  const g = await requireRole('owner')
   if (g instanceof NextResponse) return g
 
   const b = await req.json().catch(() => null)

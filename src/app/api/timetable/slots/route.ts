@@ -6,7 +6,7 @@ import { STEP } from '@/lib/timetable'
 
 // 시간표 칸 저장. cells: [{ start_min, names }] — names 가 비면 그 칸을 비운다.
 export async function PUT(req: NextRequest) {
-  const g = await requireRole('owner', 'payment')
+  const g = await requireRole('owner')
   if (g instanceof NextResponse) return g
 
   const b = await req.json().catch(() => null)

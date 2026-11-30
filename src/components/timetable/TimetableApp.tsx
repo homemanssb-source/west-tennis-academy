@@ -1,15 +1,16 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import {
   STEP, DAY_START, DAY_END, WEEKDAYS, SLOT_MINS, TtCoach, TtHours, TtSlot,
   slotKey, hhmm, isWorking, slotLabel, toRanges,
 } from '@/lib/timetable'
+import { PayState, cellState, makePayLookup } from '@/lib/feeNames'
 
 type SlotMap = Record<string, string[]>
 type HoursMap = Record<string, TtHours>
-interface Data { coaches: TtCoach[]; slots: SlotMap; hours: HoursMap; members: { coach_id: string; name: string }[] }
+interface Data { coaches: TtCoach[]; slots: SlotMap; hours: HoursMap; members: { coach_id: string; name: string; paid: boolean }[] }
 /** 편집 대상: 같은 이름으로 이어진 칸 묶음(= 수업 하나) 또는 빈 칸 하나 */
 interface Target { coachId: string; weekday: number; start: number; end: number; names: string[] }
 
@@ -34,7 +35,11 @@ async function api(url: string, method: string, body?: unknown) {
 const same = (a?: string[], b?: string[]) => !!a && !!b && a.length === b.length && a.every((n, i) => n === b[i])
 const hoursKey = (coachId: string, weekday: number) => `${coachId}|${weekday}`
 
-export default function TimetableApp({ home }: { home: string }) {
+const PAY_LABEL: Record<PayState, string> = { paid: '결제 완료', unpaid: '미결제', unknown: '장부에 없음' }
+
+export default function TimetableApp({ home, canEdit }: { home: string; canEdit: boolean }) {
+  const now = new Date()
+  const [ym, setYm] = useState({ year: now.getFullYear(), month: now.getMonth() + 1 })
   const [data, setData] = useState<Data | null>(null)
   const [error, setError] = useState('')
   const [tick, setTick] = useState(0)
@@ -46,7 +51,7 @@ export default function TimetableApp({ home }: { home: string }) {
 
   useEffect(() => {
     let alive = true
-    api('/api/timetable', 'GET')
+    api(`/api/timetable?year=${ym.year}&month=${ym.month}`, 'GET')
       .then(d => {
         if (!alive) return
         const slots: SlotMap = {}
@@ -58,7 +63,13 @@ export default function TimetableApp({ home }: { home: string }) {
       })
       .catch(e => { if (alive) { setData(null); setError((e as Error).message) } })
     return () => { alive = false }
-  }, [tick])
+  }, [tick, ym])
+
+  const lookup = useMemo(() => makePayLookup(data?.members ?? []), [data])
+  const moveMonth = (delta: number) => setYm(prev => {
+    const d = new Date(prev.year, prev.month - 1 + delta, 1)
+    return { year: d.getFullYear(), month: d.getMonth() + 1 }
+  })
 
   const failed = (e: unknown) => { alert((e as Error).message); setTick(t => t + 1) }
 
@@ -86,6 +97,7 @@ export default function TimetableApp({ home }: { home: string }) {
   const openCell = (cId: string, weekday: number, min: number) => {
     if (!data) return
     const names = data.slots[slotKey(cId, weekday, min)]
+    if (!names && !canEdit) return
     if (!names) return setTarget({ coachId: cId, weekday, start: min, end: min + STEP, names: [] })
     let start = min, end = min + STEP
     while (same(data.slots[slotKey(cId, weekday, start - STEP)], names)) start -= STEP
@@ -95,7 +107,7 @@ export default function TimetableApp({ home }: { home: string }) {
 
   if (error) {
     return (
-      <Shell home={home} view={view} setView={setView}>
+      <Shell home={home} view={view} setView={setView} canEdit={canEdit}>
         <div className="tt-error">
           {error}
           <div style={{ marginTop: 6, fontWeight: 400 }}>처음 사용이라면 Supabase 에서 db/migration_timetable.sql 을 먼저 실행해야 합니다.</div>
@@ -103,13 +115,31 @@ export default function TimetableApp({ home }: { home: string }) {
       </Shell>
     )
   }
-  if (!data) return <Shell home={home} view={view} setView={setView}><div className="tt-empty">불러오는 중...</div></Shell>
+  if (!data) return <Shell home={home} view={view} setView={setView} canEdit={canEdit}><div className="tt-empty">불러오는 중...</div></Shell>
   if (data.coaches.length === 0) {
-    return <Shell home={home} view={view} setView={setView}><div className="tt-empty">등록된 강사가 없습니다. 강사료 장부에서 강사를 먼저 추가하세요.</div></Shell>
+    return <Shell home={home} view={view} setView={setView} canEdit={canEdit}><div className="tt-empty">등록된 강사가 없습니다. 강사료 장부에서 강사를 먼저 추가하세요.</div></Shell>
   }
 
   const coach = data.coaches.find(c => c.id === coachId) ?? data.coaches[0]
   const working = (cId: string, weekday: number, min: number) => isWorking(data.hours[hoursKey(cId, weekday)], min)
+  const stateOf = (cId: string, names: string[]) => cellState(names.map(n => lookup(cId, n)))
+  // 선택한 강사의 미결제 회원 (이름 중복 제거)
+  const unpaid = Array.from(new Set(
+    Object.entries(data.slots).filter(([k]) => k.startsWith(coach.id + '|'))
+      .flatMap(([, names]) => names.filter(n => lookup(coach.id, n) === 'unpaid')),
+  ))
+  const legend = (
+    <div className="tt-legend">
+      <span className="tt-month">
+        <button onClick={() => moveMonth(-1)}>‹</button>
+        <b>{ym.month}월 결제 기준</b>
+        <button onClick={() => moveMonth(1)}>›</button>
+      </span>
+      <span><i className="dot paid" />결제 완료</span>
+      <span><i className="dot unpaid" />미결제</span>
+      <span><i className="dot unknown" />장부에 없음</span>
+    </div>
+  )
   const coachPills = (
     <div className="tt-bar">
       {data.coaches.map(c => (
@@ -119,10 +149,11 @@ export default function TimetableApp({ home }: { home: string }) {
   )
 
   return (
-    <Shell home={home} view={view} setView={setView}>
+    <Shell home={home} view={view} setView={setView} canEdit={canEdit}>
       {view === 'coach' && (
         <>
           {coachPills}
+          {legend}
           <div className="tt-scroll">
             <table className="tt-table">
               <thead><tr><th className="time">시간</th>{WEEKDAYS.map(d => <th key={d}>{d}</th>)}</tr></thead>
@@ -138,7 +169,7 @@ export default function TimetableApp({ home }: { home: string }) {
                       }
                       const cont = same(data.slots[slotKey(coach.id, wd, min - STEP)], names)
                       return (
-                        <td key={wd} className={'on' + (cont ? ' cont' : '') + (names.length > 1 ? ' group' : '')} onClick={() => openCell(coach.id, wd, min)}>
+                        <td key={wd} className={'on ' + stateOf(coach.id, names) + (cont ? ' cont' : '')} onClick={() => openCell(coach.id, wd, min)}>
                           {cont ? '' : slotLabel(names)}
                         </td>
                       )
@@ -148,8 +179,13 @@ export default function TimetableApp({ home }: { home: string }) {
               </tbody>
             </table>
           </div>
+          <div className="tt-unpaid">
+            <b>{coach.name} 강사 {ym.month}월 미결제 {unpaid.length}명</b>
+            {unpaid.length > 0 && <span>{unpaid.join(', ')}</span>}
+          </div>
           <p className="tt-hint">
-            빈 칸을 누르면 수업을 넣고, 채워진 칸을 누르면 이름을 고치거나 뺄 수 있습니다. 한 칸은 20분이고, 여러 명이 든 칸(보라색)은 누르면 전체 이름이 보입니다. 회색 칸은 근무시간 밖입니다.
+            칸 색으로 그 달 결제 여부를 보여 줍니다(금액은 표시하지 않습니다). 칸을 누르면 이름과 결제 여부를 볼 수 있고, 여러 명이 든 칸은 한 명이라도 미결제면 빨갛게 보입니다.
+            {canEdit ? ' 빈 칸을 누르면 수업을 넣을 수 있습니다. 한 칸은 20분이며 회색 칸은 근무시간 밖입니다.' : ''}
           </p>
         </>
       )}
@@ -186,11 +222,11 @@ export default function TimetableApp({ home }: { home: string }) {
               </tbody>
             </table>
           </div>
-          <p className="tt-hint">초록 칸이 비어 있는 시간입니다. 초록 칸을 누르면 그 강사·시간에 바로 수업을 넣을 수 있습니다.</p>
+          <p className="tt-hint">초록 칸이 비어 있는 시간입니다.{canEdit ? ' 초록 칸을 누르면 그 강사·시간에 바로 수업을 넣을 수 있습니다.' : ''}</p>
         </>
       )}
 
-      {view === 'hours' && (
+      {view === 'hours' && canEdit && (
         <>
           {coachPills}
           <div className="tt-card">
@@ -242,6 +278,8 @@ export default function TimetableApp({ home }: { home: string }) {
           coachName={data.coaches.find(c => c.id === target.coachId)?.name ?? ''}
           suggestions={data.members.filter(m => m.coach_id === target.coachId).map(m => m.name)}
           slots={data.slots}
+          readOnly={!canEdit}
+          stateOf={n => lookup(target.coachId, n)}
           onClose={() => setTarget(null)}
           onSave={(cells) => { saveCells(target.coachId, target.weekday, cells); setTarget(null) }}
         />
@@ -274,8 +312,9 @@ function FreeSummary({ data, day, minFree, working }: {
 }
 
 /** 수업 넣기 / 이름 고치기 / 빼기 창 */
-function Editor({ target, coachName, suggestions, slots, onClose, onSave }: {
+function Editor({ target, coachName, suggestions, slots, readOnly, stateOf, onClose, onSave }: {
   target: Target; coachName: string; suggestions: string[]; slots: SlotMap
+  readOnly: boolean; stateOf: (name: string) => PayState
   onClose: () => void; onSave: (cells: { start_min: number; names: string[] }[]) => void
 }) {
   const isNew = target.names.length === 0
@@ -323,13 +362,15 @@ function Editor({ target, coachName, suggestions, slots, onClose, onSave }: {
         <div className="tt-names">
           {names.length === 0 && <span className="muted" style={{ fontSize: '0.85rem' }}>아래에 회원명을 입력하세요</span>}
           {names.map(n => (
-            <span key={n} className="tt-chip">
+            <span key={n} className={'tt-chip ' + stateOf(n)} title={PAY_LABEL[stateOf(n)]}>
               {n}
-              <button onClick={() => setNames(prev => prev.filter(x => x !== n))} aria-label={`${n} 빼기`}>×</button>
+              <small>{PAY_LABEL[stateOf(n)]}</small>
+              {!readOnly && <button onClick={() => setNames(prev => prev.filter(x => x !== n))} aria-label={`${n} 빼기`}>×</button>}
             </span>
           ))}
         </div>
 
+        {!readOnly && (<>
         <div style={{ display: 'flex', gap: 6 }}>
           <input className="tt-input" autoFocus list="tt-members" placeholder="회원명 (여러 명은 쉼표로)" value={text}
             onChange={e => setText(e.target.value)}
@@ -347,17 +388,23 @@ function Editor({ target, coachName, suggestions, slots, onClose, onSave }: {
           </div>
         )}
 
+        </>)}
+
+        {readOnly ? (
+          <div className="tt-modal-foot"><button className="tt-btn" style={{ marginLeft: 'auto' }} onClick={onClose}>닫기</button></div>
+        ) : (
         <div className="tt-modal-foot">
           {!isNew && <button className="tt-btn danger" onClick={() => onSave(cellsFor(target.start, target.end, []))}>수업 빼기</button>}
           <button className="tt-btn" style={{ marginLeft: 'auto' }} onClick={onClose}>취소</button>
           <button className="tt-btn primary" disabled={pending.length === 0} onClick={save}>{isNew ? '수업 넣기' : '저장'}</button>
         </div>
+        )}
       </div>
     </div>
   )
 }
 
-function Shell({ home, view, setView, children }: { home: string; view: View; setView: (v: View) => void; children: React.ReactNode }) {
+function Shell({ home, view, setView, canEdit, children }: { home: string; view: View; setView: (v: View) => void; canEdit: boolean; children: React.ReactNode }) {
   return (
     <div className="tt-wrap">
       <style>{CSS}</style>
@@ -366,7 +413,7 @@ function Shell({ home, view, setView, children }: { home: string; view: View; se
         <h1>주간 시간표</h1>
       </div>
       <div className="tt-tabs">
-        {VIEWS.map(v => <button key={v.key} className={view === v.key ? 'on' : ''} onClick={() => setView(v.key)}>{v.label}</button>)}
+        {VIEWS.filter(v => canEdit || v.key !== 'hours').map(v => <button key={v.key} className={view === v.key ? 'on' : ''} onClick={() => setView(v.key)}>{v.label}</button>)}
       </div>
       <div className="tt-body">{children}</div>
     </div>
@@ -404,12 +451,22 @@ const CSS = `
 .tt-table td.empty:hover, .tt-table td.free:hover { background: #dcfce7; }
 .tt-table td.off { background: #f3f4f6; cursor: default; }
 .tt-table td.empty.off, .tt-table td.off:hover { background: #e5e7eb; }
-.tt-table td.on { background: #dbeafe; color: #1e40af; font-weight: 700; border-bottom-color: #dbeafe; }
-.tt-table td.on.group { background: #ede9fe; color: #5b21b6; border-bottom-color: #ede9fe; }
+.tt-table td.on { font-weight: 700; }
+.tt-table td.on.paid { background: #bbf7d0; color: #14532d; border-bottom-color: #bbf7d0; }
+.tt-table td.on.unpaid { background: #fecaca; color: #7f1d1d; border-bottom-color: #fecaca; }
+.tt-table td.on.unknown { background: #e5e7eb; color: #374151; border-bottom-color: #e5e7eb; }
 .tt-table td.on.cont { border-top-color: transparent; }
 .tt-table td.on.dim { background: #f1f5f9; color: #64748b; font-weight: 500; border-bottom-color: #f1f5f9; }
 .tt-table td.free { background: #f0fdf4; }
 .tt-table.plain td, .tt-table.plain th { height: 44px; cursor: default; }
+.tt-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 0.875rem; font-size: 0.8rem; color: #4b5563; margin-bottom: 0.625rem; }
+.tt-legend .dot { display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.dot.paid { background: #4ade80; } .dot.unpaid { background: #f87171; } .dot.unknown { background: #9ca3af; }
+.tt-month { display: inline-flex; align-items: center; gap: 6px; }
+.tt-month button { border: 1.5px solid #e5e7eb; background: white; border-radius: 0.5rem; padding: 1px 9px; cursor: pointer; }
+.tt-unpaid { margin-top: 0.625rem; background: #fef2f2; border: 1.5px solid #fecaca; border-radius: 0.75rem; padding: 0.625rem 0.875rem; font-size: 0.85rem; color: #7f1d1d; display: flex; flex-direction: column; gap: 4px; }
+.tt-chip.paid { background: #bbf7d0; color: #14532d; } .tt-chip.unpaid { background: #fecaca; color: #7f1d1d; } .tt-chip.unknown { background: #e5e7eb; color: #374151; }
+.tt-chip small { font-size: 0.68rem; font-weight: 500; opacity: .8; }
 .tt-hint { font-size: 0.75rem; color: #9ca3af; margin: 0.5rem 0 0; line-height: 1.6; }
 .tt-free-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 0; font-size: 0.85rem; }
 .tt-free-row b { min-width: 3.5rem; }

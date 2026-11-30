@@ -1,0 +1,47 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { supabaseAdmin } from '@/lib/supabase-admin'
+import { requireRole } from '@/lib/authz'
+import { ok, fail } from '@/lib/respond'
+
+const BUCKET = 'fee-receipts'
+
+/**
+ * 대표용 결제 입력 내역.
+ *   ?year=&month=   → 그 달에 귀속된 입력 기록 목록
+ *   ?receipt=<id>   → 영수증 사진을 볼 수 있는 임시 주소(5분)
+ */
+export async function GET(req: NextRequest) {
+  const g = await requireRole('owner')
+  if (g instanceof NextResponse) return g
+  const sp = req.nextUrl.searchParams
+
+  const receiptId = sp.get('receipt')
+  if (receiptId) {
+    const { data: e } = await supabaseAdmin.from('fee_entries').select('receipt_path').eq('id', receiptId).maybeSingle()
+    if (!e?.receipt_path) return fail('영수증이 없습니다', 404)
+    const { data, error } = await supabaseAdmin.storage.from(BUCKET).createSignedUrl(e.receipt_path, 300)
+    if (error || !data) return fail(error?.message ?? '영수증을 열 수 없습니다', 500)
+    return ok({ url: data.signedUrl }, { sensitive: true })
+  }
+
+  const year = Number(sp.get('year')), month = Number(sp.get('month'))
+  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) return fail('잘못된 요청입니다')
+  const { data, error } = await supabaseAdmin.from('fee_entries')
+    .select('id, amount, method, receipt_path, created_by_name, created_at, member:fee_members(name, coach:fee_coaches(name))')
+    .eq('year', year).eq('month', month).order('created_at', { ascending: false }).limit(2000)
+  if (error) return fail(error.message, 500)
+
+  type Row = {
+    id: string; amount: number; method: string; receipt_path: string | null; created_by_name: string | null; created_at: string
+    member: { name: string; coach: { name: string } | { name: string }[] | null } | { name: string; coach: { name: string } | { name: string }[] | null }[] | null
+  }
+  const one = <T,>(v: T | T[] | null | undefined): T | null => (Array.isArray(v) ? v[0] ?? null : v ?? null)
+  return ok((data as unknown as Row[]).map(r => {
+    const m = one(r.member)
+    return {
+      id: r.id, amount: r.amount, method: r.method, has_receipt: !!r.receipt_path,
+      created_by_name: r.created_by_name, created_at: r.created_at,
+      member_name: m?.name ?? '', coach_name: one(m?.coach)?.name ?? '',
+    }
+  }), { sensitive: true })
+}

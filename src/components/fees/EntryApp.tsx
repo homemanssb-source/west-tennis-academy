@@ -1,0 +1,266 @@
+'use client'
+
+import { useEffect, useState } from 'react'
+import Link from 'next/link'
+import { normName } from '@/lib/feeNames'
+
+interface Coach { id: string; name: string }
+interface Member { id: string; coach_id: string; name: string }
+interface Entry { id: string; amount: number; method: 'card' | 'cash'; has_receipt: boolean; created_by_name: string | null; created_at: string; can_delete: boolean }
+interface MemberMonth { amount: number; mark: string | null; entries: Entry[] }
+
+const won = (n: number) => n.toLocaleString('ko-KR')
+
+async function json(res: Response) {
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error ?? '요청에 실패했습니다')
+  return data
+}
+
+/** 휴대폰 사진은 수 MB 라서 올리기 전에 긴 변 1600px JPEG 로 줄인다 */
+async function shrink(file: File): Promise<Blob> {
+  try {
+    const bmp = await createImageBitmap(file)
+    const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height))
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.round(bmp.width * scale)
+    canvas.height = Math.round(bmp.height * scale)
+    canvas.getContext('2d')!.drawImage(bmp, 0, 0, canvas.width, canvas.height)
+    const blob = await new Promise<Blob | null>(r => canvas.toBlob(r, 'image/jpeg', 0.8))
+    return blob ?? file
+  } catch {
+    return file
+  }
+}
+
+export default function EntryApp({ home }: { home: string }) {
+  const now = new Date()
+  const [year, setYear] = useState(now.getFullYear())
+  const [month, setMonth] = useState(now.getMonth() + 1)
+  const [coaches, setCoaches] = useState<Coach[]>([])
+  const [members, setMembers] = useState<Member[]>([])
+  const [error, setError] = useState('')
+  const [coachQ, setCoachQ] = useState('')
+  const [coachId, setCoachId] = useState('')
+  const [memberQ, setMemberQ] = useState('')
+  const [member, setMember] = useState<Member | null>(null)
+  const [info, setInfo] = useState<MemberMonth | null>(null)
+  const [infoTick, setInfoTick] = useState(0)
+
+  const [amount, setAmount] = useState('')
+  const [cash, setCash] = useState(false)
+  const [file, setFile] = useState<File | null>(null)
+  const [preview, setPreview] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [notice, setNotice] = useState('')
+
+  useEffect(() => {
+    fetch('/api/fees/entry').then(json)
+      .then(d => { setCoaches(d.coaches); setMembers(d.members) })
+      .catch(e => setError(e.message))
+  }, [])
+
+  const memberId = member?.id
+  useEffect(() => {
+    if (!memberId) return
+    let alive = true
+    fetch(`/api/fees/entry?member_id=${memberId}&year=${year}&month=${month}`).then(json)
+      .then(d => { if (alive) setInfo(d) })
+      .catch(e => { if (alive) setError(e.message) })
+    return () => { alive = false }
+  }, [memberId, year, month, infoTick])
+
+  const pickFile = (f: File | null) => {
+    if (preview) URL.revokeObjectURL(preview)
+    setFile(f)
+    setPreview(f ? URL.createObjectURL(f) : '')
+  }
+  const resetForm = () => { setAmount(''); setCash(false); pickFile(null) }
+  const pickMember = (m: Member | null) => { setMember(m); setInfo(null); setNotice(''); resetForm() }
+  const pickCoach = (id: string) => { setCoachId(id); setMemberQ(''); pickMember(null) }
+  const moveMonth = (delta: number) => {
+    const d = new Date(year, month - 1 + delta, 1)
+    setYear(d.getFullYear()); setMonth(d.getMonth() + 1); setInfo(null); setNotice('')
+  }
+
+  const coach = coaches.find(c => c.id === coachId)
+  const cq = normName(coachQ)
+  const shownCoaches = cq ? coaches.filter(c => c.name.includes(cq)) : coaches
+  const mq = normName(memberQ)
+  const coachMembers = members.filter(m => m.coach_id === coachId)
+  const shownMembers = mq ? coachMembers.filter(m => normName(m.name).includes(mq)) : coachMembers
+  const exact = coachMembers.some(m => normName(m.name) === mq)
+
+  const addMember = async () => {
+    const name = memberQ.trim()
+    if (!name || !coach) return
+    if (!confirm(`"${name}" 을(를) ${coach.name} 강사의 새 회원으로 장부에 추가할까요?`)) return
+    try {
+      const m = await fetch('/api/fees/members', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ coach_id: coach.id, name }),
+      }).then(json)
+      setMembers(prev => [...prev, m])
+      setMemberQ('')
+      pickMember(m)
+    } catch (e) { alert((e as Error).message) }
+  }
+
+  const value = Number(amount.replace(/[,\s원]/g, ''))
+  const amountOk = /^\d+$/.test(amount.replace(/[,\s원]/g, '')) && value > 0
+  const canSave = !!member && amountOk && (cash || !!file) && !saving
+
+  const save = async () => {
+    if (!member || !canSave) return
+    setSaving(true); setNotice('')
+    try {
+      const fd = new FormData()
+      fd.set('member_id', member.id); fd.set('year', String(year)); fd.set('month', String(month))
+      fd.set('amount', String(value)); fd.set('method', cash ? 'cash' : 'card')
+      if (file) fd.set('receipt', await shrink(file), 'receipt.jpg')
+      await fetch('/api/fees/entry', { method: 'POST', body: fd }).then(json)
+      setNotice(`${member.name} ${month}월 ${won(value)}원 입력 완료${cash ? ' (현금)' : ''}`)
+      resetForm()
+      setInfoTick(t => t + 1)
+    } catch (e) { alert((e as Error).message) }
+    setSaving(false)
+  }
+
+  const cancel = async (e: Entry) => {
+    if (!confirm(`${won(e.amount)}원 입력을 취소할까요? 장부 금액에서 빠지고 영수증도 삭제됩니다.`)) return
+    try {
+      await fetch('/api/fees/entry?id=' + e.id, { method: 'DELETE' }).then(json)
+      setNotice('입력을 취소했습니다')
+      setInfoTick(t => t + 1)
+    } catch (err) { alert((err as Error).message) }
+  }
+
+  return (
+    <div className="en-wrap">
+      <style>{CSS}</style>
+      <div className="en-top">
+        <Link href={home} className="en-back">‹</Link>
+        <h1>결제 입력</h1>
+        <div className="en-month">
+          <button onClick={() => moveMonth(-1)}>‹</button>
+          <span>{year}년 {month}월분</span>
+          <button onClick={() => moveMonth(1)}>›</button>
+        </div>
+      </div>
+
+      <div className="en-body">
+        {error && <div className="en-error">{error}</div>}
+
+        <section className="en-card">
+          <h2>1. 선생님</h2>
+          <input className="en-input" placeholder="선생님 이름 검색" value={coachQ} onChange={e => setCoachQ(e.target.value)} />
+          <div className="en-pills">
+            {shownCoaches.map(c => (
+              <button key={c.id} className={'en-pill' + (c.id === coachId ? ' on' : '')} onClick={() => pickCoach(c.id)}>{c.name}</button>
+            ))}
+            {shownCoaches.length === 0 && <span className="en-muted">검색 결과가 없습니다</span>}
+          </div>
+        </section>
+
+        {coach && (
+          <section className="en-card">
+            <h2>2. 회원 <span className="en-muted">({coach.name} 강사)</span></h2>
+            <input className="en-input" placeholder="회원 이름 검색" value={memberQ} onChange={e => setMemberQ(e.target.value)} />
+            <div className="en-list">
+              {shownMembers.slice(0, 60).map(m => (
+                <button key={m.id} className={'en-row' + (m.id === member?.id ? ' on' : '')} onClick={() => pickMember(m)}>{m.name}</button>
+              ))}
+              {shownMembers.length === 0 && <span className="en-muted">장부에 없는 이름입니다</span>}
+            </div>
+            {memberQ.trim() && !exact && (
+              <button className="en-link" onClick={addMember}>+ &ldquo;{memberQ.trim()}&rdquo; 새 회원으로 추가</button>
+            )}
+          </section>
+        )}
+
+        {member && (
+          <section className="en-card">
+            <h2>3. 금액 입력 <span className="en-muted">({member.name} · {month}월분)</span></h2>
+
+            {info && (info.amount > 0 || info.entries.length > 0) && (
+              <div className="en-current">
+                <div>이미 입력된 금액 <b>{won(info.amount)}원</b></div>
+                {info.entries.map(e => (
+                  <div key={e.id} className="en-entry">
+                    <span>{new Date(e.created_at).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })}</span>
+                    <b>{won(e.amount)}원</b>
+                    <span className={'en-tag ' + e.method}>{e.method === 'cash' ? '현금' : '영수증'}</span>
+                    {e.can_delete && <button className="en-x" onClick={() => cancel(e)}>취소</button>}
+                  </div>
+                ))}
+                <div className="en-muted" style={{ marginTop: 4 }}>아래에 입력하는 금액은 여기에 더해집니다.</div>
+              </div>
+            )}
+
+            <label className="en-label">결제 금액</label>
+            <input className="en-input big" inputMode="numeric" placeholder="예: 320000" value={amount}
+              onChange={e => setAmount(e.target.value)} />
+            {amountOk && <div className="en-muted" style={{ marginTop: 4 }}>{won(value)}원</div>}
+
+            <label className="en-check">
+              <input type="checkbox" checked={cash} onChange={e => { setCash(e.target.checked); if (e.target.checked) pickFile(null) }} />
+              현금 결제 (영수증 없음)
+            </label>
+
+            {!cash && (
+              <>
+                <label className="en-label">영수증 사진 <span style={{ color: '#b91c1c' }}>필수</span></label>
+                <label className="en-file">
+                  <input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => pickFile(e.target.files?.[0] ?? null)} />
+                  {file ? '사진 다시 선택' : '📷 영수증 사진 첨부'}
+                </label>
+                {preview && <img src={preview} alt="영수증 미리보기" className="en-preview" />}
+              </>
+            )}
+
+            <button className="en-save" disabled={!canSave} onClick={save}>
+              {saving ? '저장 중...' : !amountOk ? '금액을 입력하세요' : !cash && !file ? '영수증을 첨부하세요' : '입력하기'}
+            </button>
+          </section>
+        )}
+
+        {notice && <div className="en-notice">✓ {notice}</div>}
+      </div>
+    </div>
+  )
+}
+
+const CSS = `
+.en-wrap { background: #f9fafb; min-height: 100vh; color: #111827; }
+.en-top { background: white; border-bottom: 1.5px solid #f3f4f6; padding: 0.875rem 1.25rem; display: flex; align-items: center; gap: 0.875rem; position: sticky; top: 0; z-index: 20; }
+.en-top h1 { font-size: 1.15rem; font-weight: 700; margin: 0; }
+.en-back { color: #9ca3af; text-decoration: none; font-size: 1.4rem; line-height: 1; }
+.en-month { margin-left: auto; display: flex; align-items: center; gap: 0.5rem; font-weight: 700; font-size: 0.9rem; }
+.en-month button { padding: 0.3rem 0.7rem; border: 1.5px solid #e5e7eb; border-radius: 0.625rem; background: white; cursor: pointer; }
+.en-body { max-width: 560px; margin: 0 auto; padding: 1rem 1rem 4rem; display: flex; flex-direction: column; gap: 0.75rem; }
+.en-card { background: white; border: 1.5px solid #f3f4f6; border-radius: 1rem; padding: 1rem; }
+.en-card h2 { font-size: 0.95rem; font-weight: 700; margin: 0 0 0.625rem; }
+.en-muted { color: #9ca3af; font-size: 0.8rem; font-weight: 400; }
+.en-input { width: 100%; box-sizing: border-box; padding: 0.625rem 0.75rem; border: 1.5px solid #e5e7eb; border-radius: 0.75rem; font-size: 0.95rem; background: white; color: #111827; }
+.en-input.big { font-size: 1.25rem; font-weight: 700; text-align: right; }
+.en-pills { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.625rem; }
+.en-pill { padding: 0.5rem 1rem; border-radius: 9999px; border: 1.5px solid #e5e7eb; background: white; font-size: 0.9rem; font-weight: 600; color: #4b5563; cursor: pointer; }
+.en-pill.on { background: #16A34A; border-color: #16A34A; color: white; }
+.en-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 0.375rem; margin-top: 0.625rem; max-height: 260px; overflow-y: auto; }
+.en-row { padding: 0.55rem 0.5rem; border: 1.5px solid #f3f4f6; border-radius: 0.625rem; background: #f9fafb; font-size: 0.875rem; font-weight: 600; color: #374151; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.en-row.on { background: #dcfce7; border-color: #16A34A; color: #166534; }
+.en-link { border: 0; background: none; color: #15803d; font-weight: 700; font-size: 0.85rem; cursor: pointer; padding: 0.625rem 0 0; }
+.en-current { background: #fffbeb; border: 1.5px solid #fde68a; border-radius: 0.75rem; padding: 0.625rem 0.75rem; font-size: 0.875rem; margin-bottom: 0.75rem; }
+.en-entry { display: flex; align-items: center; gap: 0.5rem; padding-top: 6px; font-size: 0.82rem; }
+.en-tag { font-size: 0.7rem; font-weight: 700; padding: 1px 8px; border-radius: 9999px; background: #dbeafe; color: #1e40af; }
+.en-tag.cash { background: #fef3c7; color: #92400e; }
+.en-x { margin-left: auto; border: 1px solid #fecaca; background: white; color: #b91c1c; border-radius: 0.5rem; font-size: 0.75rem; padding: 2px 8px; cursor: pointer; }
+.en-label { display: block; font-size: 0.78rem; font-weight: 700; color: #6b7280; margin: 0.875rem 0 0.375rem; }
+.en-check { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.875rem; font-size: 0.9rem; font-weight: 600; cursor: pointer; }
+.en-check input { width: 1.1rem; height: 1.1rem; }
+.en-file { display: block; text-align: center; padding: 0.75rem; border: 1.5px dashed #9ca3af; border-radius: 0.75rem; font-size: 0.9rem; font-weight: 600; color: #374151; cursor: pointer; background: #f9fafb; }
+.en-preview { display: block; max-width: 100%; max-height: 260px; margin: 0.625rem auto 0; border-radius: 0.625rem; border: 1px solid #e5e7eb; }
+.en-save { width: 100%; margin-top: 1rem; padding: 0.875rem; border: 0; border-radius: 0.75rem; background: #16A34A; color: white; font-size: 1rem; font-weight: 700; cursor: pointer; }
+.en-save:disabled { background: #d1d5db; cursor: default; }
+.en-notice { background: #f0fdf4; border: 1.5px solid #86efac; color: #166534; border-radius: 0.75rem; padding: 0.75rem 1rem; font-size: 0.9rem; font-weight: 700; }
+.en-error { background: #fef2f2; border: 1.5px solid #fecaca; color: #b91c1c; border-radius: 0.75rem; padding: 0.75rem 1rem; font-size: 0.85rem; font-weight: 700; }
+`

@@ -5,7 +5,7 @@ import { ok, fail } from '@/lib/respond'
 
 // 강사료 장부 전체(연도별). 화면에서 정산을 계산하므로 원본 데이터만 내려준다.
 export async function GET(req: NextRequest) {
-  const g = await requireRole('owner', 'payment')
+  const g = await requireRole('owner')
   if (g instanceof NextResponse) return g
 
   const year = parseInt(req.nextUrl.searchParams.get('year') ?? '', 10) || new Date().getFullYear()
