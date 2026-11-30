@@ -5,12 +5,11 @@ import { makeSessionCookie, SESSION_COOKIE } from '@/lib/session'
 import { Role } from '@/lib/types'
 import { RL, checkRate } from '@/lib/ratelimit'
 
-const ROLE_HOME: Record<Role, string> = {
+// 로그인 가능한 역할. 회원·코치는 앱을 쓰지 않으므로 로그인할 수 없다.
+const ROLE_HOME: Partial<Record<Role, string>> = {
   owner:   '/owner',
   admin:   '/admin',
-  coach:   '/coach',
   payment: '/payment',
-  member:  '/member',
 }
 
 export async function POST(req: NextRequest) {
@@ -20,6 +19,9 @@ export async function POST(req: NextRequest) {
 
     const { phone, pin, role } = await req.json()
     const cleanPhone = phone.replace(/-/g, '')
+    if (!(role in ROLE_HOME)) {
+      return NextResponse.json({ error: '로그인할 수 없는 계정 유형입니다' }, { status: 403 })
+    }
 
     const { data: user, error } = await supabaseAdmin
       .from('profiles')

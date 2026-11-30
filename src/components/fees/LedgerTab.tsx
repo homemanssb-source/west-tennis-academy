@@ -1,0 +1,269 @@
+'use client'
+
+import { useMemo, useRef, useState } from 'react'
+import {
+  Ledger, Settlement, FeePayment, MONTHS, MARK_LABEL, DEFAULT_TERMS,
+  parseCell, payKey, termsOf, won,
+} from '@/lib/feeCalc'
+import { api } from './FeeApp'
+
+interface Props {
+  ledger: Ledger
+  setLedger: (fn: (prev: Ledger | null) => Ledger | null) => void
+  settled: Record<string, Settlement[]>
+  year: number
+  isOwner: boolean
+  reload: () => void
+}
+
+type TermField = 'coach_pct' | 'extra_amount' | 'group_hours'
+
+/** 클릭하면 입력창으로 바뀌는 셀. Enter=아래, Tab=오른쪽, Esc=취소 */
+function Cell(props: {
+  k: string; editKey: string | null; setEditKey: (k: string | null) => void
+  text: string; children: React.ReactNode; className?: string; readOnly?: boolean
+  onCommit: (text: string) => boolean; down?: string; right?: string
+}) {
+  const { k, editKey, setEditKey, text, onCommit } = props
+  const handled = useRef(false)
+  if (props.readOnly) return <td className={'fee-cell ro ' + (props.className ?? '')}>{props.children}</td>
+  if (editKey !== k) {
+    return (
+      <td className={'fee-cell ' + (props.className ?? '')} onClick={() => setEditKey(k)}>
+        {props.children}
+      </td>
+    )
+  }
+  const finish = (value: string, next: string | null) => {
+    if (handled.current) return
+    if (value !== text && !onCommit(value)) return
+    handled.current = true
+    setEditKey(next)
+  }
+  return (
+    <td className={'fee-cell ' + (props.className ?? '')}>
+      <input
+        autoFocus
+        defaultValue={text}
+        onFocus={e => { handled.current = false; e.currentTarget.select() }}
+        onBlur={e => finish(e.currentTarget.value, null)}
+        onKeyDown={e => {
+          if (e.key === 'Enter') { e.preventDefault(); finish(e.currentTarget.value, props.down ?? null) }
+          else if (e.key === 'Tab' && props.right) { e.preventDefault(); finish(e.currentTarget.value, props.right) }
+          else if (e.key === 'Escape') { handled.current = true; setEditKey(null) }
+        }}
+      />
+    </td>
+  )
+}
+
+export default function LedgerTab({ ledger, setLedger, settled, year, isOwner, reload }: Props) {
+  const coaches = ledger.coaches.filter(c => c.is_active)
+  const [coachId, setCoachId] = useState(coaches[0]?.id ?? '')
+  const [editKey, setEditKey] = useState<string | null>(null)
+  const [query, setQuery] = useState('')
+  const [newName, setNewName] = useState('')
+
+  const coach = coaches.find(c => c.id === coachId) ?? coaches[0]
+  const payMap = useMemo(() => new Map(ledger.payments.map(p => [payKey(p.member_id, p.month), p])), [ledger.payments])
+
+  const fail = (e: unknown) => { alert((e as Error).message); reload() }
+
+  const addCoach = async () => {
+    const name = prompt('추가할 강사 이름')?.trim()
+    if (!name) return
+    try {
+      const c = await api('/api/fees/coaches', 'POST', { name })
+      setLedger(prev => prev && { ...prev, coaches: [...prev.coaches, c] })
+      setCoachId(c.id)
+    } catch (e) { fail(e) }
+  }
+
+  if (!coach) {
+    return (
+      <div className="fee-empty">
+        등록된 강사가 없습니다.
+        {isOwner && <div style={{ marginTop: 12 }}><button className="fee-btn primary" onClick={addCoach}>+ 강사 추가</button></div>}
+      </div>
+    )
+  }
+
+  const all = ledger.members.filter(m => m.coach_id === coach.id)
+  const q = query.trim()
+  const members = q ? all.filter(m => m.name.includes(q)) : all
+  const rows = settled[coach.id] ?? []
+
+  const savePayment = (memberId: string, month: number, text: string) => {
+    const value = parseCell(text)
+    if (value === undefined) { alert('금액(숫자) 또는 중단 / - / 그룹 만 입력할 수 있습니다'); return false }
+    setLedger(prev => {
+      if (!prev) return prev
+      const rest = prev.payments.filter(p => !(p.member_id === memberId && p.month === month))
+      const next: FeePayment[] = value ? [...rest, { member_id: memberId, year, month, ...value }] : rest
+      return { ...prev, payments: next }
+    })
+    api('/api/fees/payments', 'PUT', { member_id: memberId, year, month, value }).catch(fail)
+    return true
+  }
+
+  const rename = (id: string, text: string) => {
+    const name = text.trim()
+    if (!name) { alert('회원명을 입력하세요'); return false }
+    setLedger(prev => prev && { ...prev, members: prev.members.map(m => (m.id === id ? { ...m, name } : m)) })
+    api('/api/fees/members', 'PATCH', { id, name }).catch(fail)
+    return true
+  }
+
+  const remove = async (id: string, name: string) => {
+    if (!confirm(`"${name}" 행을 삭제할까요?\n이 회원의 모든 결제 기록이 함께 삭제되며 되돌릴 수 없습니다.`)) return
+    try {
+      await api('/api/fees/members?id=' + id, 'DELETE')
+      setLedger(prev => prev && {
+        ...prev,
+        members: prev.members.filter(m => m.id !== id),
+        payments: prev.payments.filter(p => p.member_id !== id),
+      })
+    } catch (e) { fail(e) }
+  }
+
+  const addMember = async () => {
+    const name = newName.trim()
+    if (!name) return
+    try {
+      const m = await api('/api/fees/members', 'POST', { coach_id: coach.id, name })
+      setLedger(prev => prev && { ...prev, members: [...prev.members, m] })
+      setNewName('')
+    } catch (e) { fail(e) }
+  }
+
+  const saveTerm = (month: number, field: TermField, text: string) => {
+    const n = Number(text.replace(/[,\s%원]/g, ''))
+    const okNum = text.trim() !== '' && Number.isFinite(n) && n >= 0 && (field === 'group_hours' || Number.isInteger(n))
+    if (!okNum || (field === 'coach_pct' && n > 100)) { alert('올바른 숫자를 입력하세요'); return false }
+    const cur = termsOf(ledger, coach.id, month)
+    const row = { coach_id: coach.id, year, month, ...DEFAULT_TERMS, ...cur, [field]: n }
+    setLedger(prev => prev && {
+      ...prev,
+      coachMonths: [...prev.coachMonths.filter(t => !(t.coach_id === coach.id && t.month === month)), row],
+    })
+    api('/api/fees/coach-months', 'PUT', row).catch(fail)
+    return true
+  }
+
+  const termRow = (label: string, field: TermField, show: (v: number) => string) => (
+    <tr className="sub">
+      <td className="stick" colSpan={2}>{label}</td>
+      {MONTHS.map(m => {
+        const v = Number(termsOf(ledger, coach.id, m)[field])
+        return (
+          <Cell key={m} k={`t:${field}:${m}`} editKey={editKey} setEditKey={setEditKey} readOnly={!isOwner}
+            text={String(v)} onCommit={t => saveTerm(m, field, t)} right={m < 12 ? `t:${field}:${m + 1}` : undefined}>
+            {show(v)}
+          </Cell>
+        )
+      })}
+      <td /><td className="no-print" />
+    </tr>
+  )
+
+  const calcRow = (label: string, pick: (s: Settlement) => number, cls = 'sub') => (
+    <tr className={cls}>
+      <td className="stick" colSpan={2}>{label}</td>
+      {rows.map((s, i) => <td key={i}>{won(pick(s))}</td>)}
+      <td>{won(rows.reduce((a, s) => a + pick(s), 0))}</td>
+      <td className="no-print" />
+    </tr>
+  )
+
+  return (
+    <div>
+      <div className="fee-bar">
+        {coaches.map(c => (
+          <button key={c.id} className={'fee-pill' + (c.id === coach.id ? ' on' : '')} onClick={() => { setCoachId(c.id); setEditKey(null) }}>
+            {c.name}
+          </button>
+        ))}
+        {isOwner && <button className="fee-pill" onClick={addCoach}>+ 강사</button>}
+        <input className="fee-input" style={{ marginLeft: 'auto', width: 140 }} placeholder="회원명 검색" value={query} onChange={e => setQuery(e.target.value)} />
+      </div>
+
+      <div className="fee-card" style={{ marginBottom: '0.5rem' }}>
+        <div className="fee-scroll" style={{ maxHeight: 'calc(100vh - 230px)' }}>
+          <table className="fee-table">
+            <thead>
+              <tr>
+                <th style={{ width: 36 }}>#</th>
+                <th className="stick">회원명</th>
+                {MONTHS.map(m => <th key={m}>{m}월</th>)}
+                <th>연간합계</th>
+                <th className="no-print" style={{ width: 28 }} />
+              </tr>
+            </thead>
+            <tbody>
+              {members.map((mem, idx) => {
+                let total = 0
+                return (
+                  <tr key={mem.id}>
+                    <td className="c" style={{ color: '#9ca3af' }}>{idx + 1}</td>
+                    <Cell k={`n:${mem.id}`} editKey={editKey} setEditKey={setEditKey} className="stick"
+                      text={mem.name} onCommit={t => rename(mem.id, t)}>
+                      {mem.name}
+                    </Cell>
+                    {MONTHS.map(m => {
+                      const p = payMap.get(payKey(mem.id, m))
+                      total += p?.amount ?? 0
+                      const text = !p ? '' : p.mark ? MARK_LABEL[p.mark] : String(p.amount)
+                      return (
+                        <Cell key={m} k={`p:${mem.id}:${m}`} editKey={editKey} setEditKey={setEditKey} text={text}
+                          onCommit={t => savePayment(mem.id, m, t)}
+                          down={members[idx + 1] ? `p:${members[idx + 1].id}:${m}` : undefined}
+                          right={m < 12 ? `p:${mem.id}:${m + 1}` : undefined}>
+                          {!p ? '' : p.mark
+                            ? <span className={'fee-mark-' + p.mark}>{MARK_LABEL[p.mark]}</span>
+                            : p.amount === 0 ? <span className="fee-zero">0</span> : won(p.amount)}
+                        </Cell>
+                      )
+                    })}
+                    <td style={{ fontWeight: 700 }}>{won(total)}</td>
+                    <td className="no-print c">
+                      <button className="fee-del" title="행 삭제" onClick={() => remove(mem.id, mem.name)}>×</button>
+                    </td>
+                  </tr>
+                )
+              })}
+              {members.length === 0 && (
+                <tr><td colSpan={16} className="c" style={{ padding: '2rem', color: '#9ca3af' }}>
+                  {q ? '검색 결과가 없습니다' : '회원이 없습니다. 아래에서 추가하세요.'}
+                </td></tr>
+              )}
+            </tbody>
+            <tfoot>
+              {calcRow('📊 월합계 (매출)', s => s.revenue, 'sum')}
+              <tr className="sub">
+                <td className="stick" colSpan={2}>결제 회원수</td>
+                {rows.map((s, i) => <td key={i}>{s.payers}</td>)}
+                <td /><td className="no-print" />
+              </tr>
+              {termRow('강사 분배율', 'coach_pct', v => v + '%')}
+              {termRow('추가금액', 'extra_amount', v => won(v))}
+              {termRow('그룹레슨 시간', 'group_hours', v => (v ? v + 'h' : '0'))}
+              {calcRow('지급액', s => s.pay)}
+              {calcRow('💸 송금액 (실수령)', s => s.remit, 'sum')}
+            </tfoot>
+          </table>
+        </div>
+      </div>
+
+      <div className="fee-bar no-print" style={{ marginTop: '0.75rem' }}>
+        <input className="fee-input" placeholder={`${coach.name} 강사 신규 회원명`} value={newName}
+          onChange={e => setNewName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') addMember() }} />
+        <button className="fee-btn primary" disabled={!newName.trim()} onClick={addMember}>+ 회원 추가</button>
+      </div>
+      <p className="fee-hint">
+        셀을 눌러 결제금액(부가세 포함)을 입력합니다. <b>중단</b> · <b>-</b> · <b>그룹</b> 도 입력할 수 있고, 비우면 빈칸이 됩니다.
+        Enter = 아래 칸, Tab = 오른쪽 칸, Esc = 취소.
+        {isOwner ? ' 분배율·추가금액·그룹레슨 시간도 눌러서 월별로 바꿀 수 있습니다.' : ' 분배율·추가금액은 대표 계정에서만 바꿀 수 있습니다.'}
+      </p>
+    </div>
+  )
+}

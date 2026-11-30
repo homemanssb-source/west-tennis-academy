@@ -10,19 +10,13 @@ export default async function AdminDashboard() {
 
   const [
     { count: memberCount },
-    { count: appCount },
-    { count: unpaidCount },
   ] = await Promise.all([
     supabaseAdmin.from('profiles').select('*', { count: 'exact', head: true }).eq('role', 'member').eq('is_active', true),
-    supabaseAdmin.from('member_applications').select('*', { count: 'exact', head: true }).eq('status', 'pending'),
-    supabaseAdmin.from('lesson_plans').select('*', { count: 'exact', head: true }).eq('payment_status', 'unpaid'),
   ])
 
   const menus = [
-    { emoji: '📋', label: '회원 가입서',  sub: '신청 확인 및 승인',      href: '/admin/applications', badge: appCount ?? 0,    badgeColor: '#854d0e', badgeBg: '#fef9c3' },
     { emoji: '👥', label: '회원 관리',    sub: '회원 등록·수정',          href: '/admin/members',      badge: memberCount ?? 0, badgeColor: '#15803d', badgeBg: '#dcfce7' },
     { emoji: '🎾', label: '코치 관리',    sub: '코치 등록·수정',          href: '/admin/coaches',      badge: 0, badgeColor: '', badgeBg: '' },
-    { emoji: '💰', label: '납부 관리',    sub: '납부 현황·상태 변경',     href: '/admin/payment',      badge: unpaidCount ?? 0, badgeColor: '#b91c1c', badgeBg: '#fee2e2' },
     { emoji: '📅', label: '수업월 관리',  sub: '월 등록',                 href: '/admin/settings',     badge: 0, badgeColor: '', badgeBg: '' },
     { emoji: '📆', label: '주간 스케줄',  sub: '전체 코치 주간 수업표',   href: '/admin/weekly',       badge: 0, badgeColor: '', badgeBg: '' },
     { emoji: '📝', label: '스케줄 등록',  sub: '레슨 플랜 등록',          href: '/admin/lesson-plan',  badge: 0, badgeColor: '', badgeBg: '' },

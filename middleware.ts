@@ -2,22 +2,18 @@
 
 const COOKIE = 'wta-session'
 
-// 역할별 허용 경로
+// 역할별 허용 경로 (회원·코치 계정은 더 이상 로그인하지 않는다)
 const ROLE_PATHS: Record<string, string[]> = {
-  owner:   ['/owner', '/admin', '/coach', '/payment'],
+  owner:   ['/owner', '/admin', '/payment'],
   admin:   ['/admin'],
-  coach:   ['/coach'],
   payment: ['/payment'],
-  member:  ['/member'],
 }
 
 // 역할별 로그인 후 기본 이동 경로
 const ROLE_HOME: Record<string, string> = {
   owner:   '/owner',
   admin:   '/admin',
-  coach:   '/coach',
   payment: '/payment',
-  member:  '/member',
 }
 
 export async function middleware(req: NextRequest) {
@@ -55,7 +51,14 @@ export async function middleware(req: NextRequest) {
 
   try {
     const user = JSON.parse(Buffer.from(raw, 'base64').toString())
-    const allowed = ROLE_PATHS[user.role] ?? []
+    const allowed = ROLE_PATHS[user.role]
+
+    // 로그인 대상이 아닌 역할(예전 회원·코치 세션)은 세션을 지우고 첫 화면으로
+    if (!allowed) {
+      const res = NextResponse.redirect(new URL('/', req.url))
+      res.cookies.delete(COOKIE)
+      return res
+    }
 
     // 해당 역할이 접근 가능한 경로인지 확인
     const canAccess = allowed.some(p => pathname.startsWith(p))
@@ -74,8 +77,6 @@ export const config = {
     '/setup',
     '/owner/:path*',
     '/admin/:path*',
-    '/coach/:path*',
     '/payment/:path*',
-    '/member/:path*',
   ],
 }

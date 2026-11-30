@@ -2,15 +2,13 @@ import { redirect } from 'next/navigation'
 import { getSession } from '@/lib/session'
 import Link from 'next/link'
 import LogoutButton from '@/components/LogoutButton'
-import NotificationBell from '@/components/notifications/NotificationBell'
 
 export default async function PaymentHomePage() {
   const session = await getSession()
   if (!session || !['owner','payment'].includes(session.role)) redirect('/auth/payment')
 
   const menus = [
-    { emoji: '💰', label: '납부 관리',   sub: '납부 현황 확인 및 상태 변경', href: '/payment/list' },
-    { emoji: '📷', label: '영수증 관리', sub: '카드·현금 영수증 사진 첨부',   href: '/payment/receipts' },
+    { emoji: '💰', label: '강사료 장부', sub: '회원결제 입력 · 결제자목록 · 지급명세서', href: '/payment/fees' },
   ]
 
   return (
@@ -22,7 +20,6 @@ export default async function PaymentHomePage() {
             <div style={{ color: 'rgba(255,255,255,.7)', fontSize: '0.8rem' }}>결제담당 대시보드</div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-            <NotificationBell />
             <div style={{ textAlign: 'right' }}>
               <div style={{ color: 'white', fontWeight: 700, fontSize: '0.9rem' }}>💳 {session.name}</div>
             </div>
@@ -44,7 +41,7 @@ export default async function PaymentHomePage() {
           </Link>
         ))}
 
-        <div style={{ marginTop: '1rem', textAlign: 'center' }}><LogoutButton /></div>
+        <div style={{ marginTop: '1rem', textAlign: 'center' }}><LogoutButton role="payment" /></div>
       </div>
     </div>
   )

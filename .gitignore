@@ -45,3 +45,6 @@ next-env.d.ts
 wta_part*.txt
 wta_push_output.txt
 export-wta-snapshot.ps1
+
+# 강사료 엑셀 seed (회원 실명·금액 포함)
+db/seed_fee_*.sql

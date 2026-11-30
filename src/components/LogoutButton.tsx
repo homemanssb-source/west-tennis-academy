@@ -3,9 +3,7 @@
 const ROLE_AUTH: Record<string, string> = {
   owner:   '/auth/owner',
   admin:   '/auth/admin',
-  coach:   '/auth/coach',
   payment: '/auth/payment',
-  member:  '/auth/member',
 }
 
 interface Props {

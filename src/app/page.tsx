@@ -7,8 +7,8 @@ export default async function RootPage() {
   const session = await getSession()
   if (session) {
     const roleHome: Record<string, string> = {
-      owner: '/owner', admin: '/admin', coach: '/coach',
-      payment: '/payment', member: '/member',
+      owner: '/owner', admin: '/admin',
+      payment: '/payment',
     }
     redirect(roleHome[session.role] ?? '/auth/owner')
   }
@@ -106,7 +106,7 @@ export default async function RootPage() {
             제주 서부 테니스 아카데미
           </div>
           <div style={{ fontSize: '0.75rem', color: '#6b7280', lineHeight: 1.6 }}>
-            회원 전용 레슨 관리 서비스
+            학원 운영 관리 시스템
             <br />
             제주특별자치도 제주시 한경면 청수리
           </div>
@@ -116,7 +116,7 @@ export default async function RootPage() {
             borderTop: '1px dashed #e5e7eb',
             fontSize: '0.7rem', color: '#9ca3af',
           }}>
-            ⓘ 본 서비스는 학원 회원 전용 시스템입니다.
+            ⓘ 본 서비스는 학원 직원 전용 시스템입니다.
           </div>
         </div>
 
@@ -127,7 +127,7 @@ export default async function RootPage() {
           marginBottom: '0.625rem',
           boxShadow: '0 4px 16px rgba(22,163,74,0.25)',
         }}>
-          <Link href="/auth/member" style={{ textDecoration: 'none', display: 'block' }}>
+          <Link href="/auth/owner" style={{ textDecoration: 'none', display: 'block' }}>
             <div style={{
               display: 'flex', alignItems: 'center', gap: '1rem',
               padding: '1.125rem 1.25rem',
@@ -143,18 +143,18 @@ export default async function RootPage() {
                 <div style={{
                   fontWeight: 700, fontSize: '0.925rem', color: 'white',
                   fontFamily: '"Noto Sans KR", sans-serif',
-                }}>회원 로그인</div>
+                }}>운영자 로그인</div>
                 <div style={{
                   fontSize: '0.7rem', color: 'rgba(255,255,255,0.6)',
                   marginTop: '1px', fontFamily: '"Noto Sans KR", sans-serif',
-                }}>기존 회원</div>
+                }}>대표 · 스케줄 · 강사료</div>
               </div>
               <span style={{ color: 'rgba(255,255,255,0.5)', fontSize: '1.25rem' }}>›</span>
             </div>
           </Link>
         </div>
 
-        <Link href="/apply" style={{ textDecoration: 'none', display: 'block' }}>
+        <Link href="/auth/payment" style={{ textDecoration: 'none', display: 'block' }}>
           <div style={{
             display: 'flex', alignItems: 'center', gap: '1rem',
             padding: '1.125rem 1.25rem',
@@ -170,11 +170,11 @@ export default async function RootPage() {
               <div style={{
                 fontWeight: 700, fontSize: '0.925rem', color: '#111827',
                 fontFamily: '"Noto Sans KR", sans-serif',
-              }}>회원 가입 신청</div>
+              }}>결제담당 로그인</div>
               <div style={{
                 fontSize: '0.7rem', color: '#9ca3af',
                 marginTop: '1px', fontFamily: '"Noto Sans KR", sans-serif',
-              }}>신규 회원 등록</div>
+              }}>회원결제 입력 · 강사료 장부</div>
             </div>
             <span style={{ color: '#d1d5db', fontSize: '1.25rem' }}>›</span>
           </div>
@@ -193,7 +193,6 @@ export default async function RootPage() {
             {([
               { label: '운영자',   href: '/auth/owner' },
               { label: '관리자',   href: '/auth/admin' },
-              { label: '코치',     href: '/auth/coach' },
               { label: '결제담당', href: '/auth/payment' },
             ] as const).map(s => (
               <Link key={s.href} href={s.href} style={{ textDecoration: 'none' }}>
