@@ -11,7 +11,7 @@
 
 export type Mark = 'stopped' | 'none' | 'group'
 
-export interface FeeCoach { id: string; name: string; sort_order: number; is_active: boolean }
+export interface FeeCoach { id: string; name: string; sort_order: number; is_active: boolean; ended_on?: string | null }
 export interface FeeMember { id: string; coach_id: string; name: string; sort_order: number }
 export interface FeePayment { member_id: string; year: number; month: number; amount: number; mark: Mark | null }
 export interface FeeCoachMonth {
@@ -69,6 +69,8 @@ export interface Ledger {
   members: FeeMember[]
   payments: FeePayment[]
   coachMonths: FeeCoachMonth[]
+  /** 보고 있는 해 이전에 '중단' 으로 끝난 회원 id */
+  priorStops?: string[]
 }
 
 export const payKey = (memberId: string, month: number) => `${memberId}:${month}`
@@ -110,4 +112,41 @@ export function parseCell(text: string): { amount: number; mark: Mark | null } |
   const digits = t.replace(/[,\s원]/g, '')
   if (!/^\d+$/.test(digits)) return undefined
   return { amount: parseInt(digits, 10), mark: null }
+}
+
+/**
+ * 그 해 장부에 보일 강사. 그만둔 강사는 그만둔 해까지만 보이고 다음 해부터는 숨긴다.
+ * 순서는 수업 중인 강사 먼저, 그만둔 강사는 맨 뒤.
+ */
+export function visibleCoaches(coaches: FeeCoach[], year: number): FeeCoach[] {
+  return coaches
+    .filter(c => c.is_active || !c.ended_on || Number(c.ended_on.slice(0, 4)) >= year)
+    .sort((a, b) => Number(!a.is_active) - Number(!b.is_active) || a.sort_order - b.sort_order)
+}
+
+/** none = 수강 중, stopped = 이 해에 중단(맨 아래로), prior = 이전 해에 중단(흐리게) */
+export type StopState = 'none' | 'stopped' | 'prior'
+
+/**
+ * 회원별 중단 상태. '중단' 표시 뒤에 다시 결제가 있으면 중단이 아니다.
+ * 이번 해에 중단한 회원은 중단한 달의 다음 달부터 아래로 내려간다.
+ */
+export function stopStates(ledger: Ledger, year: number, now = new Date()): Map<string, StopState> {
+  const lastStop = new Map<string, number>(), lastPaid = new Map<string, number>()
+  for (const p of ledger.payments) {
+    if (p.mark === 'stopped') lastStop.set(p.member_id, Math.max(lastStop.get(p.member_id) ?? 0, p.month))
+    if (p.amount > 0) lastPaid.set(p.member_id, Math.max(lastPaid.get(p.member_id) ?? 0, p.month))
+  }
+  const prior = new Set(ledger.priorStops ?? [])
+  const nowYear = now.getFullYear(), nowMonth = now.getMonth() + 1
+  const out = new Map<string, StopState>()
+  for (const m of ledger.members) {
+    const stop = lastStop.get(m.id) ?? 0, paid = lastPaid.get(m.id) ?? 0
+    if (stop > paid) {
+      const sunk = year < nowYear || (year === nowYear && nowMonth > stop)
+      out.set(m.id, sunk ? 'stopped' : 'none')
+    } else if (prior.has(m.id) && paid === 0) out.set(m.id, 'prior')
+    else out.set(m.id, 'none')
+  }
+  return out
 }

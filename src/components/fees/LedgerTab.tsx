@@ -1,9 +1,9 @@
 'use client'
 
-import { useMemo, useRef, useState } from 'react'
+import { Fragment, useMemo, useRef, useState } from 'react'
 import {
   Ledger, Settlement, FeePayment, MONTHS, MARK_LABEL, DEFAULT_TERMS,
-  parseCell, payKey, termsOf, won,
+  parseCell, payKey, termsOf, won, visibleCoaches, stopStates, StopState,
 } from '@/lib/feeCalc'
 import { api } from './FeeApp'
 import QuickEntry from './QuickEntry'
@@ -60,8 +60,8 @@ function Cell(props: {
 }
 
 export default function LedgerTab({ ledger, setLedger, settled, year, isOwner, defaultMonth, reload }: Props) {
-  // 수업이 종료된 강사도 지난 결제 내역을 볼 수 있게 목록에 남긴다 (이름 옆에 '종료' 표시)
-  const coaches = ledger.coaches
+  // 그만둔 강사는 맨 뒤에 '(그만둠)' 으로 남기고, 그만둔 다음 해부터는 숨긴다
+  const coaches = visibleCoaches(ledger.coaches, year)
   const [coachId, setCoachId] = useState(coaches[0]?.id ?? '')
   const [editKey, setEditKey] = useState<string | null>(null)
   const [query, setQuery] = useState('')
@@ -82,6 +82,19 @@ export default function LedgerTab({ ledger, setLedger, settled, year, isOwner, d
     } catch (e) { fail(e) }
   }
 
+  const toggleCoach = async () => {
+    if (!coach) return
+    const quit = coach.is_active
+    const msg = quit
+      ? `${coach.name} 선생님을 그만둠 처리할까요?\n\n· 강사 목록 맨 뒤로 가고, 내년 장부부터는 보이지 않습니다.\n· 주간 시간표와 결제 입력의 강사 목록에서 빠집니다.\n· 지금까지의 결제 내역과 정산은 그대로 남습니다.`
+      : `${coach.name} 선생님을 다시 수업 중으로 되돌릴까요?`
+    if (!confirm(msg)) return
+    try {
+      const c = await api('/api/fees/coaches', 'PATCH', { id: coach.id, is_active: !quit })
+      setLedger(prev => prev && { ...prev, coaches: prev.coaches.map(x => (x.id === c.id ? c : x)) })
+    } catch (e) { fail(e) }
+  }
+
   if (!coach) {
     return (
       <div className="fee-empty">
@@ -91,7 +104,12 @@ export default function LedgerTab({ ledger, setLedger, settled, year, isOwner, d
     )
   }
 
+  // 중단 회원은 아래로: 수강 중 → 이 해에 중단 → 이전 해에 중단(흐리게)
+  const states = stopStates(ledger, year)
+  const rank: Record<StopState, number> = { none: 0, stopped: 1, prior: 2 }
+  const stateOf = (id: string) => states.get(id) ?? 'none'
   const all = ledger.members.filter(m => m.coach_id === coach.id)
+    .sort((a, b) => rank[stateOf(a.id)] - rank[stateOf(b.id)])
   const q = query.trim()
   const members = q ? all.filter(m => m.name.includes(q)) : all
   const rows = settled[coach.id] ?? []
@@ -184,11 +202,16 @@ export default function LedgerTab({ ledger, setLedger, settled, year, isOwner, d
         onShow={id => { setCoachId(id); setEditKey(null); setQuery('') }} />
       <div className="fee-bar">
         {coaches.map(c => (
-          <button key={c.id} className={'fee-pill' + (c.id === coach.id ? ' on' : '')} onClick={() => { setCoachId(c.id); setEditKey(null) }}>
-            {c.name}{c.is_active ? '' : ' (종료)'}
+          <button key={c.id} className={'fee-pill' + (c.is_active ? '' : ' off') + (c.id === coach.id ? ' on' : '')} onClick={() => { setCoachId(c.id); setEditKey(null) }}>
+            {c.name}{c.is_active ? '' : ' (그만둠)'}
           </button>
         ))}
         {isOwner && <button className="fee-pill" onClick={addCoach}>+ 강사</button>}
+        {isOwner && (
+          <button className="fee-pill quit" onClick={toggleCoach}>
+            {coach.is_active ? `${coach.name} 그만둠 처리` : `${coach.name} 복귀 처리`}
+          </button>
+        )}
         <input className="fee-input" style={{ marginLeft: 'auto', width: 140 }} placeholder="회원명 검색" value={query} onChange={e => setQuery(e.target.value)} />
       </div>
 
@@ -207,8 +230,12 @@ export default function LedgerTab({ ledger, setLedger, settled, year, isOwner, d
             <tbody>
               {members.map((mem, idx) => {
                 let total = 0
+                const st = stateOf(mem.id)
+                const firstStopped = st !== 'none' && (idx === 0 || stateOf(members[idx - 1].id) === 'none')
                 return (
-                  <tr key={mem.id}>
+                  <Fragment key={mem.id}>
+                  {firstStopped && <tr className="row-sep"><td colSpan={16}>중단 회원</td></tr>}
+                  <tr className={st === 'stopped' ? 'row-stopped' : st === 'prior' ? 'row-prior' : ''}>
                     <td className="c" style={{ color: '#9ca3af' }}>{idx + 1}</td>
                     <Cell k={`n:${mem.id}`} editKey={editKey} setEditKey={setEditKey} className="stick"
                       text={mem.name} onCommit={t => rename(mem.id, t)}>
@@ -234,6 +261,7 @@ export default function LedgerTab({ ledger, setLedger, settled, year, isOwner, d
                       <button className="fee-del" title="행 삭제" onClick={() => remove(mem.id, mem.name)}>×</button>
                     </td>
                   </tr>
+                  </Fragment>
                 )
               })}
               {members.length === 0 && (
@@ -267,6 +295,7 @@ export default function LedgerTab({ ledger, setLedger, settled, year, isOwner, d
       <p className="fee-hint">
         셀을 눌러 결제금액(부가세 포함)을 입력합니다. <b>중단</b> · <b>-</b> · <b>그룹</b> 도 입력할 수 있고, 비우면 빈칸이 됩니다.
         Enter = 아래 칸, Tab = 오른쪽 칸, Esc = 취소.
+        <b> 중단</b>을 넣은 회원은 다음 달부터 표 아래 &lsquo;중단 회원&rsquo;으로 내려가고, 다음 해 장부에서는 흐리게 보입니다(다시 결제를 넣으면 원래대로).
         {isOwner ? ' 분배율·추가금액·그룹레슨 시간도 눌러서 월별로 바꿀 수 있습니다.' : ' 분배율·추가금액은 대표 계정에서만 바꿀 수 있습니다.'}
       </p>
     </div>

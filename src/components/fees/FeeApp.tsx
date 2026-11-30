@@ -45,7 +45,7 @@ export default function FeeApp({ home, isOwner }: { home: string; isOwner: boole
       .then(d => {
         if (!alive) return
         setError('')
-        setLedger({ coaches: d.coaches, members: d.members, payments: d.payments, coachMonths: d.coachMonths })
+        setLedger({ coaches: d.coaches, members: d.members, payments: d.payments, coachMonths: d.coachMonths, priorStops: d.priorStops ?? [] })
       })
       .catch(e => {
         if (!alive) return
@@ -149,6 +149,13 @@ const CSS = `
 .fee-mark-group { color: #7c3aed; font-weight: 700; }
 .fee-del { border: 0; background: none; color: #d1d5db; cursor: pointer; font-size: 1rem; padding: 0 4px; }
 .fee-del:hover { color: #b91c1c; }
+.fee-table tr.row-stopped td { color: #9ca3af; background: #fafafa; }
+.fee-table tr.row-prior td { color: #9ca3af; background: #fafafa; filter: blur(1.6px); opacity: .6; }
+.fee-table tr.row-prior:hover td { filter: none; opacity: 1; }
+.fee-table tr.row-sep td { background: #f3f4f6; color: #6b7280; font-size: 0.72rem; font-weight: 700; text-align: left; padding: 0.3rem 0.75rem; }
+.fee-pill.quit { border-style: dashed; color: #b91c1c; border-color: #fecaca; }
+.fee-pill.off { color: #9ca3af; background: #f9fafb; }
+.fee-pill.off.on { background: #6b7280; border-color: #6b7280; color: white; }
 .fee-quick { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; background: white; border: 1.5px solid #bbf7d0; border-radius: 0.875rem; padding: 0.625rem 0.875rem; margin-bottom: 0.75rem; font-size: 0.85rem; }
 .fee-quick-search { position: relative; }
 .fee-quick-search .fee-input { width: 180px; }

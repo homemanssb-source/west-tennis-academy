@@ -11,7 +11,7 @@ export async function GET(req: NextRequest) {
   const year = parseInt(req.nextUrl.searchParams.get('year') ?? '', 10) || new Date().getFullYear()
 
   const [coaches, members, terms] = await Promise.all([
-    supabaseAdmin.from('fee_coaches').select('id, name, sort_order, is_active').order('sort_order'),
+    supabaseAdmin.from('fee_coaches').select('id, name, sort_order, is_active, ended_on').order('sort_order'),
     supabaseAdmin.from('fee_members').select('id, coach_id, name, sort_order').order('sort_order').order('created_at').limit(5000),
     supabaseAdmin.from('fee_coach_months')
       .select('coach_id, year, month, coach_pct, extra_amount, group_hours, group_rate').eq('year', year),
@@ -30,8 +30,23 @@ export async function GET(req: NextRequest) {
     if (!data || data.length < 1000) break
   }
 
+  // 이전 해에 '중단' 으로 끝난 회원: 마지막 중단 표시 뒤에 결제가 없는 경우
+  const stops = await supabaseAdmin.from('fee_payments').select('member_id, year, month')
+    .eq('mark', 'stopped').lt('year', year).limit(5000)
+  if (stops.error) return fail(stops.error.message, 500)
+  const stopAt = new Map<string, number>()
+  for (const r of stops.data ?? []) stopAt.set(r.member_id, Math.max(stopAt.get(r.member_id) ?? 0, r.year * 12 + r.month))
+  const stopIds = Array.from(stopAt.keys())
+  for (let i = 0; i < stopIds.length; i += 100) {
+    const { data, error } = await supabaseAdmin.from('fee_payments').select('member_id, year, month')
+      .in('member_id', stopIds.slice(i, i + 100)).gt('amount', 0).lt('year', year).limit(10000)
+    if (error) return fail(error.message, 500)
+    for (const r of data ?? []) if (r.year * 12 + r.month > (stopAt.get(r.member_id) ?? Infinity)) stopAt.delete(r.member_id)
+  }
+
   return ok({
     year,
+    priorStops: Array.from(stopAt.keys()),
     role: g.role,
     coaches: coaches.data,
     members: members.data,

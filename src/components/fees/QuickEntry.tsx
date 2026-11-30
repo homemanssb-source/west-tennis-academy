@@ -22,7 +22,7 @@ export default function QuickEntry({ ledger, defaultMonth, onSave, onShow }: {
 
   const coachName = (id: string) => {
     const c = ledger.coaches.find(x => x.id === id)
-    return c ? c.name + (c.is_active ? '' : ' (종료)') : ''
+    return c ? c.name + (c.is_active ? '' : ' (그만둠)') : ''
   }
   const key = normName(q)
   const hits = key && !memberId
