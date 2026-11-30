@@ -73,7 +73,7 @@ export default function TimetableApp({ home, canEdit }: { home: string; canEdit:
 
   const failed = (e: unknown) => { alert((e as Error).message); setTick(t => t + 1) }
 
-  /** 여러 칸을 한 번에 저장 (names 가 비면 칸을 비움) */
+  /** 여러 칸을 한 번에 저장 (names 가 비면 칸을 비움). 보고 있는 달부터 적용되고 이전 달 시간표는 그대로다. */
   const saveCells = (cId: string, weekday: number, cells: { start_min: number; names: string[] }[]) => {
     setData(prev => {
       if (!prev) return prev
@@ -85,7 +85,7 @@ export default function TimetableApp({ home, canEdit }: { home: string; canEdit:
       }
       return { ...prev, slots }
     })
-    api('/api/timetable/slots', 'PUT', { coach_id: cId, weekday, cells }).catch(failed)
+    api('/api/timetable/slots', 'PUT', { coach_id: cId, weekday, year: ym.year, month: ym.month, cells }).catch(failed)
   }
 
   const saveHours = (h: TtHours) => {
@@ -132,7 +132,7 @@ export default function TimetableApp({ home, canEdit }: { home: string; canEdit:
     <div className="tt-legend">
       <span className="tt-month">
         <button onClick={() => moveMonth(-1)}>‹</button>
-        <b>{ym.month}월 결제 기준</b>
+        <b>{ym.year}년 {ym.month}월 시간표</b>
         <button onClick={() => moveMonth(1)}>›</button>
       </span>
       <span><i className="dot paid" />결제 완료</span>
@@ -185,7 +185,7 @@ export default function TimetableApp({ home, canEdit }: { home: string; canEdit:
           </div>
           <p className="tt-hint">
             칸 색으로 그 달 결제 여부를 보여 줍니다(금액은 표시하지 않습니다). 칸을 누르면 이름과 결제 여부를 볼 수 있고, 여러 명이 든 칸은 한 명이라도 미결제면 빨갛게 보입니다.
-            {canEdit ? ' 빈 칸을 누르면 수업을 넣을 수 있습니다. 한 칸은 20분이며 회색 칸은 근무시간 밖입니다.' : ''}
+            {canEdit ? ' 빈 칸을 누르면 수업을 넣을 수 있습니다. 넣거나 뺀 수업은 지금 보고 있는 달부터 적용되고, 이전 달 시간표에는 나타나지 않습니다. 한 칸은 20분이며 회색 칸은 근무시간 밖입니다.' : ''}
           </p>
         </>
       )}

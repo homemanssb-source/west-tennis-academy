@@ -3,7 +3,7 @@ import { supabaseAdmin } from '@/lib/supabase-admin'
 import { requireRole } from '@/lib/authz'
 import { ok, fail } from '@/lib/respond'
 
-// 주간 시간표 전체: 강사, 채워진 칸, 근무시간, 장부 회원명과 해당 월 결제 여부(금액은 내려주지 않는다)
+// 주간 시간표(해당 월 기준): 강사, 채워진 칸, 근무시간, 장부 회원명과 해당 월 결제 여부(금액은 내려주지 않는다)
 export async function GET(req: NextRequest) {
   const g = await requireRole('owner', 'payment')
   if (g instanceof NextResponse) return g
@@ -15,7 +15,9 @@ export async function GET(req: NextRequest) {
 
   const [coaches, slots, hours, members] = await Promise.all([
     supabaseAdmin.from('fee_coaches').select('id, name').eq('is_active', true).order('sort_order'),
-    supabaseAdmin.from('tt_slots').select('coach_id, weekday, start_min, names').limit(10000),
+    // 그 달에 유효한 칸만: 그 달 이전에 시작했고 아직 끝나지 않은 것
+    supabaseAdmin.from('tt_slots').select('coach_id, weekday, start_min, names')
+      .lte('from_ym', year * 12 + month).or(`until_ym.is.null,until_ym.gt.${year * 12 + month}`).limit(10000),
     supabaseAdmin.from('tt_coach_hours').select('coach_id, weekday, is_off, start_min, end_min'),
     supabaseAdmin.from('fee_members').select('id, coach_id, name').order('name').limit(5000),
   ])
