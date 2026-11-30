@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { requireRole } from '@/lib/authz'
 import { ok, fail } from '@/lib/respond'
+import { logAudit, memberLabel } from '@/lib/feeAudit'
 
 const BUCKET = 'fee-receipts'
 const MAX_FILE = 4 * 1024 * 1024
@@ -133,5 +134,7 @@ export async function DELETE(req: NextRequest) {
   const r = await q
   if (r.error) return fail(r.error.message, 500)
   if (e.receipt_path) await supabaseAdmin.storage.from(BUCKET).remove([e.receipt_path])
+  await logAudit(g, { action: 'entry_cancel', member_id: e.member_id, ...(await memberLabel(e.member_id)), year: e.year, month: e.month,
+    before: e.amount.toLocaleString('ko-KR') + ' 입력', after: '취소 (남은 금액 ' + total.toLocaleString('ko-KR') + ')' })
   return ok({ ok: true, total })
 }

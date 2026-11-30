@@ -9,17 +9,26 @@ interface Row {
   created_by_name: string | null; created_at: string; member_name: string; coach_name: string
 }
 
+interface Audit {
+  id: string; at: string; actor_name: string | null; action: string; member_name: string | null; coach_name: string | null
+  year: number | null; month: number | null; before_value: string | null; after_value: string | null
+}
+const ACTION: Record<string, string> = { cell: '장부 칸 수정', entry_cancel: '입력 취소', member_delete: '회원 삭제', member_rename: '이름 변경' }
+
 /** 대표용: 결제담당이 입력한 결제 기록과 영수증 확인 */
 export default function EntriesTab({ year, defaultMonth, reload }: { year: number; defaultMonth: number; reload: () => void }) {
   const [month, setMonth] = useState(defaultMonth)
   const [rows, setRows] = useState<Row[] | null>(null)
   const [error, setError] = useState('')
   const [tick, setTick] = useState(0)
+  const [audit, setAudit] = useState<Audit[]>([])
 
   useEffect(() => {
     let alive = true
     api(`/api/fees/entries?year=${year}&month=${month}`, 'GET')
       .then(d => { if (alive) { setRows(d); setError('') } })
+      .then(() => api(`/api/fees/entries?audit=1&year=${year}&month=${month}`, 'GET'))
+      .then(d => { if (alive && Array.isArray(d)) setAudit(d) })
       .catch(e => { if (alive) setError(e.message) })
     return () => { alive = false }
   }, [year, month, tick])
@@ -84,7 +93,29 @@ export default function EntriesTab({ year, defaultMonth, reload }: { year: numbe
               </table>
             </div>
           </div>
-          <p className="fee-hint">결제 입력 화면에서 넣은 기록만 여기에 나옵니다. 회원결제 표에 직접 입력하거나 엑셀에서 가져온 금액은 기록이 없습니다.</p>
+          <div className="fee-card">
+            <h2>📝 {month}월 장부 변경 기록</h2>
+            <div className="fee-scroll">
+              <table className="fee-table">
+                <thead><tr><th>일시</th><th>한 사람</th><th>내용</th><th>강사</th><th className="stick">회원</th><th>이전</th><th>이후</th></tr></thead>
+                <tbody>
+                  {audit.map(a => (
+                    <tr key={a.id}>
+                      <td className="c">{new Date(a.at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</td>
+                      <td className="c">{a.actor_name ?? ''}</td>
+                      <td className="c">{ACTION[a.action] ?? a.action}</td>
+                      <td className="c">{a.coach_name ?? ''}</td>
+                      <td className="stick">{a.member_name ?? ''}</td>
+                      <td>{a.before_value ?? ''}</td>
+                      <td style={{ fontWeight: 700 }}>{a.after_value ?? ''}</td>
+                    </tr>
+                  ))}
+                  {audit.length === 0 && <tr><td colSpan={7} className="c" style={{ padding: '1.5rem', color: '#9ca3af' }}>변경 기록이 없습니다.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <p className="fee-hint">위 표는 결제 입력 화면에서 넣은 기록이고, 아래 표는 장부 표·간단 입력으로 칸을 고치거나 입력을 취소한 기록입니다. 기록은 이 기능이 생긴 뒤의 변경부터 남습니다.</p>
         </>
       )}
     </div>

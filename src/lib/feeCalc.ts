@@ -69,6 +69,8 @@ export interface Ledger {
   members: FeeMember[]
   payments: FeePayment[]
   coachMonths: FeeCoachMonth[]
+  /** 보고 있는 해 이전의 강사별 마지막 정산 조건 (이어받기용) */
+  baseTerms?: FeeCoachMonth[]
   /** 보고 있는 해 이전에 '중단' 으로 끝난 회원 id */
   priorStops?: string[]
 }
@@ -76,8 +78,29 @@ export interface Ledger {
 export const payKey = (memberId: string, month: number) => `${memberId}:${month}`
 export const termKey = (coachId: string, month: number) => `${coachId}:${month}`
 
-export function termsOf(ledger: Ledger, coachId: string, month: number) {
-  return ledger.coachMonths.find(t => t.coach_id === coachId && t.month === month) ?? DEFAULT_TERMS
+export type Terms = { coach_pct: number; extra_amount: number; group_hours: number; group_rate: number }
+
+/**
+ * 강사의 그 달 정산 조건.
+ * 그 달에 따로 정한 값이 없으면 가장 가까운 이전 달(없으면 이전 해 마지막 값)의
+ * 분배율·추가금액·시간당 그룹 강사료를 이어받는다. 그룹레슨 시간은 달마다 다르므로 이어받지 않는다.
+ */
+export function termsOf(ledger: Ledger, coachId: string, month: number): Terms {
+  let exact: FeeCoachMonth | undefined, prev: FeeCoachMonth | undefined
+  for (const t of ledger.coachMonths) {
+    if (t.coach_id !== coachId) continue
+    if (t.month === month) exact = t
+    else if (t.month < month && (!prev || t.month > prev.month)) prev = t
+  }
+  if (exact) return exact
+  const from = prev ?? ledger.baseTerms?.find(t => t.coach_id === coachId)
+  if (!from) return DEFAULT_TERMS
+  return { coach_pct: from.coach_pct, extra_amount: from.extra_amount, group_hours: 0, group_rate: from.group_rate }
+}
+
+/** 그 달 조건이 직접 정한 값인지(false 면 이어받은 값) */
+export function hasOwnTerms(ledger: Ledger, coachId: string, month: number) {
+  return ledger.coachMonths.some(t => t.coach_id === coachId && t.month === month)
 }
 
 /** 강사별 × 월별 정산표. result[coachId][month-1] */
@@ -92,10 +115,9 @@ export function settleAll(ledger: Ledger): Record<string, Settlement[]> {
     rev[cid][p.month - 1] += p.amount
     cnt[cid][p.month - 1] += 1
   }
-  const terms = new Map(ledger.coachMonths.map(t => [termKey(t.coach_id, t.month), t]))
   const out: Record<string, Settlement[]> = {}
   for (const c of ledger.coaches) {
-    out[c.id] = MONTHS.map(m => settle(rev[c.id][m - 1], cnt[c.id][m - 1], terms.get(termKey(c.id, m)) ?? DEFAULT_TERMS))
+    out[c.id] = MONTHS.map(m => settle(rev[c.id][m - 1], cnt[c.id][m - 1], termsOf(ledger, c.id, m)))
   }
   return out
 }

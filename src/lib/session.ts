@@ -1,21 +1,17 @@
 import { cookies } from 'next/headers'
 import { SessionUser } from './types'
+import { signSession, verifySession } from './sessionToken'
 
 const COOKIE_NAME = 'wta-session'
 
+/** 서명이 확인된 세션만 돌려준다. 위조되었거나 만료된 쿠키는 null. */
 export async function getSession(): Promise<SessionUser | null> {
   const cookieStore = await cookies()
-  const raw = cookieStore.get(COOKIE_NAME)?.value
-  if (!raw) return null
-  try {
-    return JSON.parse(Buffer.from(raw, 'base64').toString('utf-8')) as SessionUser
-  } catch {
-    return null
-  }
+  return verifySession(cookieStore.get(COOKIE_NAME)?.value)
 }
 
-export function makeSessionCookie(user: SessionUser): string {
-  return Buffer.from(JSON.stringify(user)).toString('base64')
+export async function makeSessionCookie(user: SessionUser): Promise<string> {
+  return signSession(user)
 }
 
 export const SESSION_COOKIE = COOKIE_NAME

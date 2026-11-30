@@ -9,6 +9,7 @@ const BUCKET = 'fee-receipts'
  * 대표용 결제 입력 내역.
  *   ?year=&month=   → 그 달에 귀속된 입력 기록 목록
  *   ?receipt=<id>   → 영수증 사진을 볼 수 있는 임시 주소(5분)
+ *   ?audit=1&year=&month= → 장부 변경 기록
  */
 export async function GET(req: NextRequest) {
   const g = await requireRole('owner')
@@ -22,6 +23,20 @@ export async function GET(req: NextRequest) {
     const { data, error } = await supabaseAdmin.storage.from(BUCKET).createSignedUrl(e.receipt_path, 300)
     if (error || !data) return fail(error?.message ?? '영수증을 열 수 없습니다', 500)
     return ok({ url: data.signedUrl }, { sensitive: true })
+  }
+
+  if (sp.get('audit')) {
+    const y = Number(sp.get('year')), m = Number(sp.get('month'))
+    if (!Number.isInteger(y) || !Number.isInteger(m)) return fail('잘못된 요청입니다')
+    // 그 달 칸을 고친 기록 + 그 달에 일어난 회원 이름 변경·삭제
+    const from = new Date(Date.UTC(y, m - 1, 1) - 9 * 3600 * 1000).toISOString()
+    const to = new Date(Date.UTC(y, m, 1) - 9 * 3600 * 1000).toISOString()
+    const { data, error } = await supabaseAdmin.from('fee_audit')
+      .select('id, at, actor_name, action, member_name, coach_name, year, month, before_value, after_value')
+      .or(`and(year.eq.${y},month.eq.${m}),and(year.is.null,at.gte.${from},at.lt.${to})`)
+      .order('at', { ascending: false }).limit(1000)
+    if (error) return fail(error.message, 500)
+    return ok(data, { sensitive: true })
   }
 
   const year = Number(sp.get('year')), month = Number(sp.get('month'))

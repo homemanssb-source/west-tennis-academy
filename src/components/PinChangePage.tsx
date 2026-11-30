@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 
 export default function PinChangePage() {
   const router = useRouter()
+  const [current, setCurrent]     = useState('')
   const [newPin, setNewPin]       = useState('')
   const [confirm, setConfirm]     = useState('')
   const [error, setError]         = useState('')
@@ -20,7 +21,7 @@ export default function PinChangePage() {
     const res = await fetch('/api/auth/change-pin', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ new_pin: newPin }),
+      body: JSON.stringify({ new_pin: newPin, current_pin: current }),
     })
     const data = await res.json()
     setLoading(false)
@@ -32,11 +33,18 @@ export default function PinChangePage() {
     <div className="mobile-wrap" style={{ display: 'flex', flexDirection: 'column' }}>
       <div style={{ background: '#1d4ed8', padding: '3rem 1.5rem 2rem', textAlign: 'center' }}>
         <div style={{ fontSize: '2.5rem', marginBottom: '0.75rem' }}>🔑</div>
-        <div style={{ fontFamily: 'Oswald, sans-serif', fontSize: '1.5rem', fontWeight: 700, color: 'white' }}>PIN 변경 필요</div>
-        <p style={{ color: 'rgba(255,255,255,.75)', fontSize: '0.8rem', marginTop: '0.5rem' }}>첫 로그인 시 PIN을 변경해야 합니다</p>
+        <div style={{ fontFamily: 'Oswald, sans-serif', fontSize: '1.5rem', fontWeight: 700, color: 'white' }}>PIN 변경</div>
+        <p style={{ color: 'rgba(255,255,255,.75)', fontSize: '0.8rem', marginTop: '0.5rem' }}>임시 PIN으로 로그인했다면 현재 PIN은 비워 두세요</p>
       </div>
 
       <div style={{ flex: 1, padding: '2rem 1.5rem', display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+        <div>
+          <label style={{ fontSize: '0.75rem', fontWeight: 700, color: '#6b7280', display: 'block', marginBottom: '6px' }}>현재 PIN</label>
+          <input className="input-base" type="password" placeholder="지금 쓰는 PIN 6자리" value={current}
+            onChange={e => setCurrent(e.target.value.replace(/\D/g,'').slice(0,6))}
+            inputMode="numeric" maxLength={6} autoComplete="current-password" />
+        </div>
+
         <div>
           <label style={{ fontSize: '0.75rem', fontWeight: 700, color: '#6b7280', display: 'block', marginBottom: '6px' }}>새 PIN 6자리</label>
           <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.5rem' }}>

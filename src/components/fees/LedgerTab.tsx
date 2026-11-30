@@ -2,8 +2,8 @@
 
 import { Fragment, useMemo, useRef, useState } from 'react'
 import {
-  Ledger, Settlement, FeePayment, MONTHS, MARK_LABEL, DEFAULT_TERMS,
-  parseCell, payKey, termsOf, won, visibleCoaches, stopStates, StopState,
+  Ledger, Settlement, FeePayment, MONTHS, MARK_LABEL,
+  parseCell, payKey, termsOf, hasOwnTerms, won, visibleCoaches, stopStates, StopState,
 } from '@/lib/feeCalc'
 import { api } from './FeeApp'
 import QuickEntry from './QuickEntry'
@@ -95,6 +95,34 @@ export default function LedgerTab({ ledger, setLedger, settled, year, isOwner, d
     } catch (e) { fail(e) }
   }
 
+  /** 그 해 장부 전체를 엑셀에서 열리는 CSV 로 내려받는다 (백업용) */
+  const exportCsv = () => {
+    const esc = (v: string | number) => { const t = String(v); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t }
+    const lines = [['강사', '회원명', ...MONTHS.map(m => m + '월'), '연간합계'].join(',')]
+    for (const c of coaches) {
+      for (const m of ledger.members.filter(x => x.coach_id === c.id)) {
+        let total = 0
+        const cells = MONTHS.map(mo => {
+          const p = payMap.get(payKey(m.id, mo))
+          total += p?.amount ?? 0
+          return !p ? '' : p.mark ? MARK_LABEL[p.mark] : p.amount
+        })
+        lines.push([c.name, m.name, ...cells, total].map(esc).join(','))
+      }
+      const s = settled[c.id] ?? []
+      lines.push([c.name, '[월합계]', ...s.map(x => x.revenue), s.reduce((a, x) => a + x.revenue, 0)].map(esc).join(','))
+      lines.push([c.name, '[지급액]', ...s.map(x => Math.round(x.pay)), Math.round(s.reduce((a, x) => a + x.pay, 0))].map(esc).join(','))
+      lines.push([c.name, '[송금액]', ...s.map(x => Math.round(x.remit)), Math.round(s.reduce((a, x) => a + x.remit, 0))].map(esc).join(','))
+    }
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `WTA_강사료_${year}.csv`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
   if (!coach) {
     return (
       <div className="fee-empty">
@@ -136,7 +164,7 @@ export default function LedgerTab({ ledger, setLedger, settled, year, isOwner, d
   }
 
   const remove = async (id: string, name: string) => {
-    if (!confirm(`"${name}" 행을 삭제할까요?\n이 회원의 모든 결제 기록이 함께 삭제되며 되돌릴 수 없습니다.`)) return
+    if (!confirm(`"${name}" 행을 삭제할까요?\n결제 기록이 있는 회원은 삭제되지 않습니다(그만둔 회원은 "중단"을 입력하세요).`)) return
     try {
       await api('/api/fees/members?id=' + id, 'DELETE')
       setLedger(prev => prev && {
@@ -162,7 +190,8 @@ export default function LedgerTab({ ledger, setLedger, settled, year, isOwner, d
     const okNum = text.trim() !== '' && Number.isFinite(n) && n >= 0 && (field === 'group_hours' || Number.isInteger(n))
     if (!okNum || (field === 'coach_pct' && n > 100)) { alert('올바른 숫자를 입력하세요'); return false }
     const cur = termsOf(ledger, coach.id, month)
-    const row = { coach_id: coach.id, year, month, ...DEFAULT_TERMS, ...cur, [field]: n }
+    // 이어받은 값 위에 이번 달 값을 새로 저장한다 (이후 달은 이 값을 이어받음)
+    const row = { coach_id: coach.id, year, month, coach_pct: cur.coach_pct, extra_amount: cur.extra_amount, group_hours: cur.group_hours, group_rate: cur.group_rate, [field]: n }
     setLedger(prev => prev && {
       ...prev,
       coachMonths: [...prev.coachMonths.filter(t => !(t.coach_id === coach.id && t.month === month)), row],
@@ -179,7 +208,7 @@ export default function LedgerTab({ ledger, setLedger, settled, year, isOwner, d
         return (
           <Cell key={m} k={`t:${field}:${m}`} editKey={editKey} setEditKey={setEditKey} readOnly={!isOwner}
             text={String(v)} onCommit={t => saveTerm(m, field, t)} right={m < 12 ? `t:${field}:${m + 1}` : undefined}>
-            {show(v)}
+            {field !== 'group_hours' && !hasOwnTerms(ledger, coach.id, m) ? <span className="fee-inherit" title="전달 값을 이어받음">{show(v)}</span> : show(v)}
           </Cell>
         )
       })}
@@ -212,7 +241,8 @@ export default function LedgerTab({ ledger, setLedger, settled, year, isOwner, d
             {coach.is_active ? `${coach.name} 그만둠 처리` : `${coach.name} 복귀 처리`}
           </button>
         )}
-        <input className="fee-input" style={{ marginLeft: 'auto', width: 140 }} placeholder="회원명 검색" value={query} onChange={e => setQuery(e.target.value)} />
+        <button className="fee-btn" style={{ marginLeft: 'auto' }} onClick={exportCsv}>엑셀 내려받기</button>
+        <input className="fee-input" style={{ width: 140 }} placeholder="회원명 검색" value={query} onChange={e => setQuery(e.target.value)} />
       </div>
 
       <div className="fee-card" style={{ marginBottom: '0.5rem' }}>
@@ -297,7 +327,7 @@ export default function LedgerTab({ ledger, setLedger, settled, year, isOwner, d
         셀을 눌러 결제금액(부가세 포함)을 입력합니다. <b>중단</b> · <b>-</b> · <b>그룹</b> 도 입력할 수 있고, 비우면 빈칸이 됩니다.
         Enter = 아래 칸, Tab = 오른쪽 칸, Esc = 취소.
         <b> 중단</b>을 넣은 회원은 다음 달부터 표 아래 &lsquo;중단 회원&rsquo;으로 내려가고, 다음 해 장부에서는 흐리게 보입니다(다시 결제를 넣으면 원래대로).
-        {isOwner ? ' 분배율·추가금액·그룹레슨 시간도 눌러서 월별로 바꿀 수 있습니다. 그룹레슨은 시간만 넣으면 시간당 5만 원으로 계산해 매출이 아닌 지급액에 바로 더합니다.' : ' 분배율·추가금액은 대표 계정에서만 바꿀 수 있습니다.'}
+        {isOwner ? ' 분배율·추가금액·그룹레슨 시간도 눌러서 월별로 바꿀 수 있습니다. 분배율과 추가금액은 바꾼 달부터 다음 달들이 자동으로 이어받습니다(흐린 글씨가 이어받은 값). 그룹레슨은 시간만 넣으면 시간당 5만 원으로 계산해 매출이 아닌 지급액에 바로 더합니다.' : ' 분배율·추가금액은 대표 계정에서만 바꿀 수 있습니다.'}
       </p>
     </div>
   )

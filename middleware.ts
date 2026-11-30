@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { verifySession } from '@/lib/sessionToken'
 
 const COOKIE = 'wta-session'
 
@@ -19,13 +20,8 @@ export async function middleware(req: NextRequest) {
 
   // ── /setup 보호: 쿠키 있으면 차단 ──
   if (pathname === '/setup') {
-    const session = req.cookies.get(COOKIE)?.value
-    if (session) {
-      try {
-        const user = JSON.parse(Buffer.from(session, 'base64').toString())
-        return NextResponse.redirect(new URL(ROLE_HOME[user.role] ?? '/', req.url))
-      } catch {}
-    }
+    const user = await verifySession(req.cookies.get(COOKIE)?.value)
+    if (user) return NextResponse.redirect(new URL(ROLE_HOME[user.role] ?? '/', req.url))
     return NextResponse.next()
   }
 
@@ -41,33 +37,28 @@ export async function middleware(req: NextRequest) {
   if (!isProtected) return NextResponse.next()
 
   // ── 세션 확인 ──
-  const raw = req.cookies.get(COOKIE)?.value
-  if (!raw) {
+  // ── 세션 확인: 서명이 맞는 쿠키만 인정한다 (위조·만료·예전 형식은 다시 로그인) ──
+  const user = await verifySession(req.cookies.get(COOKIE)?.value)
+  if (!user) {
     const role = pathname.split('/')[1]
-    return NextResponse.redirect(new URL(`/auth/${role}`, req.url))
+    const res = NextResponse.redirect(new URL(`/auth/${role}`, req.url))
+    res.cookies.delete(COOKIE)
+    return res
   }
 
-  try {
-    const user = JSON.parse(Buffer.from(raw, 'base64').toString())
-    const allowed = ROLE_PATHS[user.role]
-
-    // 로그인 대상이 아닌 역할(예전 회원·코치 세션)은 세션을 지우고 첫 화면으로
-    if (!allowed) {
-      const res = NextResponse.redirect(new URL('/', req.url))
-      res.cookies.delete(COOKIE)
-      return res
-    }
-
-    // 해당 역할이 접근 가능한 경로인지 확인
-    const canAccess = allowed.some(p => pathname.startsWith(p))
-    if (!canAccess) {
-      return NextResponse.redirect(new URL(ROLE_HOME[user.role] ?? '/', req.url))
-    }
-
-    return NextResponse.next()
-  } catch {
-    return NextResponse.redirect(new URL('/', req.url))
+  // 로그인 대상이 아닌 역할은 세션을 지우고 첫 화면으로
+  const allowed = ROLE_PATHS[user.role]
+  if (!allowed) {
+    const res = NextResponse.redirect(new URL('/', req.url))
+    res.cookies.delete(COOKIE)
+    return res
   }
+
+  // 해당 역할이 접근 가능한 경로인지 확인
+  if (!allowed.some(p => pathname.startsWith(p))) {
+    return NextResponse.redirect(new URL(ROLE_HOME[user.role] ?? '/', req.url))
+  }
+  return NextResponse.next()
 }
 
 export const config = {

@@ -43,7 +43,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: '전화번호 또는 PIN이 올바르지 않습니다' }, { status: 401 })
     }
 
-    const sessionValue = makeSessionCookie({
+    const sessionValue = await makeSessionCookie({
       id:       user.id,
       name:     user.name,
       role:     user.role as Role,

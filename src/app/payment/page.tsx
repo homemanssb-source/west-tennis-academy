@@ -10,6 +10,7 @@ export default async function PaymentHomePage() {
   const menus = [
     { emoji: '🗓️', label: '주간 시간표', sub: '수업 시간표 · 결제 여부 확인 · 빈 시간 찾기', href: '/payment/timetable' },
     { emoji: '🧾', label: '결제 입력', sub: '선생님·회원 검색 → 금액 입력 · 영수증 첨부', href: '/payment/entry' },
+    { emoji: '🔑', label: 'PIN 변경', sub: '내 로그인 PIN 바꾸기', href: '/payment/pin-change' },
   ]
 
   return (

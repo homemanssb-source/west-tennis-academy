@@ -21,14 +21,15 @@ export default function SettingsPage() {
   const [form, setForm]         = useState({ name: '', phone: '', role: 'payment' })
 
   const loadStaff = async () => {
-    setLoadingS(true)
     const res = await fetch('/api/staff')
     const data = await res.json()
     setStaff(Array.isArray(data) ? data : [])
     setLoadingS(false)
   }
 
-  useEffect(() => { loadStaff() }, [])
+  useEffect(() => {
+    fetch('/api/staff').then(r => r.json()).then(d => { setStaff(Array.isArray(d) ? d : []); setLoadingS(false) })
+  }, [])
 
   const handleAddStaff = async () => {
     if (!form.name || !form.phone) return alert('이름과 전화번호를 입력해주세요')

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { requireRole } from '@/lib/authz'
 import { ok, fail } from '@/lib/respond'
+import { logAudit, cellText, memberLabel } from '@/lib/feeAudit'
 
 const MARKS = ['stopped', 'none', 'group']
 
@@ -16,10 +17,18 @@ export async function PUT(req: NextRequest) {
     return fail('잘못된 요청입니다')
   }
 
+  const { data: before } = await supabaseAdmin.from('fee_payments').select('amount, mark')
+    .eq('member_id', b.member_id).eq('year', year).eq('month', month).maybeSingle()
+  const record = async (after: { amount: number; mark: string | null } | null) => {
+    if (cellText(before) === cellText(after)) return
+    await logAudit(g, { action: 'cell', member_id: b.member_id, ...(await memberLabel(b.member_id)), year, month, before: cellText(before), after: cellText(after) })
+  }
+
   if (b.value === null) {
     const { error } = await supabaseAdmin.from('fee_payments').delete()
       .eq('member_id', b.member_id).eq('year', year).eq('month', month)
     if (error) return fail(error.message, 500)
+    await record(null)
     return ok({ ok: true })
   }
 
@@ -32,5 +41,6 @@ export async function PUT(req: NextRequest) {
     { onConflict: 'member_id,year,month' },
   )
   if (error) return fail(error.message, 500)
+  await record({ amount: mark ? 0 : amount, mark })
   return ok({ ok: true })
 }

@@ -45,7 +45,7 @@ export default function FeeApp({ home, isOwner }: { home: string; isOwner: boole
       .then(d => {
         if (!alive) return
         setError('')
-        setLedger({ coaches: d.coaches, members: d.members, payments: d.payments, coachMonths: d.coachMonths, priorStops: d.priorStops ?? [] })
+        setLedger({ coaches: d.coaches, members: d.members, payments: d.payments, coachMonths: d.coachMonths, priorStops: d.priorStops ?? [], baseTerms: d.baseTerms ?? [] })
       })
       .catch(e => {
         if (!alive) return
@@ -156,6 +156,7 @@ const CSS = `
 .fee-pill.quit { border-style: dashed; color: #b91c1c; border-color: #fecaca; }
 .fee-pill.off { color: #9ca3af; background: #f9fafb; }
 .fee-pill.off.on { background: #6b7280; border-color: #6b7280; color: white; }
+.fee-inherit { color: #9ca3af; font-style: italic; }
 .fee-quick { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; background: white; border: 1.5px solid #bbf7d0; border-radius: 0.875rem; padding: 0.625rem 0.875rem; margin-bottom: 0.75rem; font-size: 0.85rem; }
 .fee-quick-search { position: relative; }
 .fee-quick-search .fee-input { width: 180px; }
