@@ -90,7 +90,7 @@ export default function FeeApp({ home, isOwner }: { home: string; isOwner: boole
         )}
         {!ledger && !error && <div className="fee-empty">불러오는 중...</div>}
         {ledger && tab === 'ledger' && (
-          <LedgerTab ledger={ledger} setLedger={setLedger} settled={settled} year={year} isOwner={isOwner} reload={reload} />
+          <LedgerTab ledger={ledger} setLedger={setLedger} settled={settled} year={year} isOwner={isOwner} defaultMonth={defaultMonth} reload={reload} />
         )}
         {ledger && tab === 'entries' && <EntriesTab year={year} defaultMonth={defaultMonth} reload={reload} />}
         {ledger && tab === 'payers' && <PayersTab ledger={ledger} year={year} defaultMonth={defaultMonth} />}
@@ -149,6 +149,17 @@ const CSS = `
 .fee-mark-group { color: #7c3aed; font-weight: 700; }
 .fee-del { border: 0; background: none; color: #d1d5db; cursor: pointer; font-size: 1rem; padding: 0 4px; }
 .fee-del:hover { color: #b91c1c; }
+.fee-quick { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; background: white; border: 1.5px solid #bbf7d0; border-radius: 0.875rem; padding: 0.625rem 0.875rem; margin-bottom: 0.75rem; font-size: 0.85rem; }
+.fee-quick-search { position: relative; }
+.fee-quick-search .fee-input { width: 180px; }
+.fee-quick-list { position: absolute; top: 100%; left: 0; z-index: 40; margin-top: 4px; min-width: 240px; background: white; border: 1.5px solid #e5e7eb; border-radius: 0.75rem; box-shadow: 0 6px 16px rgba(0,0,0,.1); overflow: hidden; }
+.fee-quick-list button { display: flex; justify-content: space-between; gap: 1rem; width: 100%; padding: 0.5rem 0.75rem; border: 0; background: white; font-size: 0.875rem; font-weight: 600; cursor: pointer; text-align: left; }
+.fee-quick-list button:hover, .fee-quick-list button:first-child { background: #f0fdf4; }
+.fee-quick-list span { color: #9ca3af; font-weight: 400; font-size: 0.78rem; white-space: nowrap; }
+.fee-quick-list .none { display: block; padding: 0.5rem 0.75rem; }
+.fee-quick-who { color: #6b7280; font-weight: 600; }
+.fee-quick-cur { color: #6b7280; font-size: 0.78rem; }
+.fee-quick-done { color: #15803d; font-weight: 700; }
 .fee-hint { font-size: 0.75rem; color: #9ca3af; margin: 0.5rem 0 0; }
 .fee-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0.625rem; margin-bottom: 1rem; }
 .fee-stat { background: white; border: 1.5px solid #f3f4f6; border-radius: 0.875rem; padding: 0.75rem 1rem; }

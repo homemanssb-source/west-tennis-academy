@@ -6,6 +6,7 @@ import {
   parseCell, payKey, termsOf, won,
 } from '@/lib/feeCalc'
 import { api } from './FeeApp'
+import QuickEntry from './QuickEntry'
 
 interface Props {
   ledger: Ledger
@@ -13,6 +14,7 @@ interface Props {
   settled: Record<string, Settlement[]>
   year: number
   isOwner: boolean
+  defaultMonth: number
   reload: () => void
 }
 
@@ -57,7 +59,7 @@ function Cell(props: {
   )
 }
 
-export default function LedgerTab({ ledger, setLedger, settled, year, isOwner, reload }: Props) {
+export default function LedgerTab({ ledger, setLedger, settled, year, isOwner, defaultMonth, reload }: Props) {
   // 수업이 종료된 강사도 지난 결제 내역을 볼 수 있게 목록에 남긴다 (이름 옆에 '종료' 표시)
   const coaches = ledger.coaches
   const [coachId, setCoachId] = useState(coaches[0]?.id ?? '')
@@ -178,6 +180,8 @@ export default function LedgerTab({ ledger, setLedger, settled, year, isOwner, r
 
   return (
     <div>
+      <QuickEntry ledger={ledger} defaultMonth={defaultMonth} onSave={savePayment}
+        onShow={id => { setCoachId(id); setEditKey(null); setQuery('') }} />
       <div className="fee-bar">
         {coaches.map(c => (
           <button key={c.id} className={'fee-pill' + (c.id === coach.id ? ' on' : '')} onClick={() => { setCoachId(c.id); setEditKey(null) }}>
