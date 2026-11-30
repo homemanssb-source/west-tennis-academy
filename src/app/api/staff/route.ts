@@ -11,7 +11,7 @@ export async function GET() {
   const { data, error } = await supabaseAdmin
     .from('profiles')
     .select('id, name, phone, role, is_active, created_at')
-    .in('role', ['admin', 'coach', 'payment'])
+    .eq('role', 'payment')
     .order('role')
     .order('created_at')
 
@@ -27,7 +27,7 @@ export async function POST(req: NextRequest) {
   try {
     const { name, phone, role } = await req.json()
     if (!name || !phone || !role) return NextResponse.json({ error: '필수 항목 누락' }, { status: 400 })
-    if (!['admin','coach','payment'].includes(role)) return NextResponse.json({ error: '잘못된 역할' }, { status: 400 })
+    if (role !== 'payment') return NextResponse.json({ error: '잘못된 역할' }, { status: 400 })
 
     // ✅ FIX #1: 하드코딩 '123456' → 6자리 난수
     const tempPin = Math.floor(100000 + Math.random() * 900000).toString()

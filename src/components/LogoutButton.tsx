@@ -2,7 +2,6 @@
 
 const ROLE_AUTH: Record<string, string> = {
   owner:   '/auth/owner',
-  admin:   '/auth/admin',
   payment: '/auth/payment',
 }
 

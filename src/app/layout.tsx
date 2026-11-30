@@ -1,10 +1,9 @@
 import type { Metadata } from 'next'
 import './globals.css'
-import SiteFooter from '@/components/SiteFooter'
 
 export const metadata: Metadata = {
   title: '서부 테니스 아카데미',
-  description: '서부 테니스 아카데미 레슨 관리 앱',
+  description: '서부 테니스 아카데미 운영 관리',
   manifest: '/manifest.json',
   appleWebApp: {
     capable: true,
@@ -34,7 +33,6 @@ export default function RootLayout({
       </head>
       <body>
         {children}
-        <SiteFooter />
       </body>
     </html>
   )

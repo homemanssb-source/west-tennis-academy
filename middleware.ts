@@ -1,18 +1,16 @@
-﻿import { NextRequest, NextResponse } from 'next/server'
+import { NextRequest, NextResponse } from 'next/server'
 
 const COOKIE = 'wta-session'
 
-// 역할별 허용 경로 (회원·코치 계정은 더 이상 로그인하지 않는다)
+// 역할별 허용 경로 (대표와 결제담당만 로그인한다)
 const ROLE_PATHS: Record<string, string[]> = {
-  owner:   ['/owner', '/admin', '/payment'],
-  admin:   ['/admin'],
+  owner:   ['/owner', '/payment'],
   payment: ['/payment'],
 }
 
 // 역할별 로그인 후 기본 이동 경로
 const ROLE_HOME: Record<string, string> = {
   owner:   '/owner',
-  admin:   '/admin',
   payment: '/payment',
 }
 
@@ -76,7 +74,6 @@ export const config = {
   matcher: [
     '/setup',
     '/owner/:path*',
-    '/admin/:path*',
     '/payment/:path*',
   ],
 }

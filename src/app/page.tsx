@@ -7,7 +7,7 @@ export default async function RootPage() {
   const session = await getSession()
   if (session) {
     const roleHome: Record<string, string> = {
-      owner: '/owner', admin: '/admin',
+      owner: '/owner',
       payment: '/payment',
     }
     redirect(roleHome[session.role] ?? '/auth/owner')
@@ -179,52 +179,6 @@ export default async function RootPage() {
             <span style={{ color: '#d1d5db', fontSize: '1.25rem' }}>›</span>
           </div>
         </Link>
-
-        <div style={{
-          marginTop: '2rem', paddingTop: '1.25rem',
-          borderTop: '1px solid #f3f4f6',
-        }}>
-          <div style={{
-            fontSize: '0.65rem', color: '#9ca3af',
-            letterSpacing: '3px', marginBottom: '0.625rem',
-            fontFamily: 'Oswald, sans-serif',
-          }}>STAFF LOGIN</div>
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-            {([
-              { label: '운영자',   href: '/auth/owner' },
-              { label: '관리자',   href: '/auth/admin' },
-              { label: '결제담당', href: '/auth/payment' },
-            ] as const).map(s => (
-              <Link key={s.href} href={s.href} style={{ textDecoration: 'none' }}>
-                <div style={{
-                  fontSize: '0.7rem', color: '#6b7280',
-                  padding: '3px 10px', background: 'white',
-                  border: '1px solid #e5e7eb', borderRadius: '4px',
-                  fontFamily: '"Noto Sans KR", sans-serif',
-                }}>{s.label}</div>
-              </Link>
-            ))}
-          </div>
-
-          {/* ── 약관 링크 (토스 심사 대비) ── */}
-          <div style={{
-            marginTop: '1.25rem',
-            paddingTop: '0.875rem',
-            borderTop: '1px solid #f3f4f6',
-            display: 'flex',
-            justifyContent: 'center',
-            gap: '0.625rem',
-            fontSize: '0.7rem',
-            color: '#9ca3af',
-            fontFamily: '"Noto Sans KR", sans-serif',
-          }}>
-            <Link href="/terms"         style={{ color: '#6b7280', textDecoration: 'none' }}>이용약관</Link>
-            <span style={{ color: '#d1d5db' }}>|</span>
-            <Link href="/terms/refund"  style={{ color: '#6b7280', textDecoration: 'none' }}>환불정책</Link>
-            <span style={{ color: '#d1d5db' }}>|</span>
-            <Link href="/terms/privacy" style={{ color: '#6b7280', textDecoration: 'none' }}>개인정보처리방침</Link>
-          </div>
-        </div>
       </div>
     </div>
   )
