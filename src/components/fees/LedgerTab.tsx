@@ -280,6 +280,7 @@ export default function LedgerTab({ ledger, setLedger, settled, year, isOwner, d
               {termRow('강사 분배율', 'coach_pct', v => v + '%')}
               {termRow('추가금액', 'extra_amount', v => won(v))}
               {termRow('그룹레슨 시간', 'group_hours', v => (v ? v + 'h' : '0'))}
+              {calcRow('그룹레슨 강사료 (매출 아님 · 지급액에 포함)', s => s.groupFee)}
               {calcRow('지급액', s => s.pay)}
               {calcRow('💸 송금액 (실수령)', s => s.remit, 'sum')}
             </tfoot>
@@ -296,7 +297,7 @@ export default function LedgerTab({ ledger, setLedger, settled, year, isOwner, d
         셀을 눌러 결제금액(부가세 포함)을 입력합니다. <b>중단</b> · <b>-</b> · <b>그룹</b> 도 입력할 수 있고, 비우면 빈칸이 됩니다.
         Enter = 아래 칸, Tab = 오른쪽 칸, Esc = 취소.
         <b> 중단</b>을 넣은 회원은 다음 달부터 표 아래 &lsquo;중단 회원&rsquo;으로 내려가고, 다음 해 장부에서는 흐리게 보입니다(다시 결제를 넣으면 원래대로).
-        {isOwner ? ' 분배율·추가금액·그룹레슨 시간도 눌러서 월별로 바꿀 수 있습니다.' : ' 분배율·추가금액은 대표 계정에서만 바꿀 수 있습니다.'}
+        {isOwner ? ' 분배율·추가금액·그룹레슨 시간도 눌러서 월별로 바꿀 수 있습니다. 그룹레슨은 시간만 넣으면 시간당 5만 원으로 계산해 매출이 아닌 지급액에 바로 더합니다.' : ' 분배율·추가금액은 대표 계정에서만 바꿀 수 있습니다.'}
       </p>
     </div>
   )

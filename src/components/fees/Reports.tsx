@@ -202,7 +202,7 @@ export function PayslipTab({ ledger, settled, year, defaultMonth }: { ledger: Le
         <div className="fee-scroll">
           <table className="fee-table">
             <thead>
-              <tr><th className="stick">소득자명</th><th>귀속년월</th><th>지급년월일</th><th>매출</th><th>분배율</th><th>지급액</th><th>세율</th><th>소득세</th><th>지방소득세</th><th>송금액</th></tr>
+              <tr><th className="stick">소득자명</th><th>귀속년월</th><th>지급년월일</th><th>매출</th><th>분배율</th><th>매출 분배</th><th>추가금액</th><th>그룹레슨</th><th>지급액</th><th>세율</th><th>소득세</th><th>지방소득세</th><th>송금액</th></tr>
             </thead>
             <tbody>
               {rows.map(({ c, s }) => (
@@ -212,7 +212,10 @@ export function PayslipTab({ ledger, settled, year, defaultMonth }: { ledger: Le
                   <td className="c">{payDate}</td>
                   <td>{won(s.revenue)}</td>
                   <td>{s.coachPct}%</td>
-                  <td>{won(s.pay)}</td>
+                  <td>{won(s.pay - s.extra - s.groupFee)}</td>
+                  <td>{s.extra ? won(s.extra) : <span className="fee-zero">0</span>}</td>
+                  <td>{s.groupFee ? won(s.groupFee) : <span className="fee-zero">0</span>}</td>
+                  <td style={{ fontWeight: 700 }}>{won(s.pay)}</td>
                   <td className="c">3.3%</td>
                   <td>{won(s.incomeTax)}</td>
                   <td>{won(s.localTax)}</td>
@@ -222,6 +225,9 @@ export function PayslipTab({ ledger, settled, year, defaultMonth }: { ledger: Le
               <tr className="sum">
                 <td className="stick">합계</td><td /><td />
                 <td>{won(t(s => s.revenue))}</td><td />
+                <td>{won(t(s => s.pay - s.extra - s.groupFee))}</td>
+                <td>{won(t(s => s.extra))}</td>
+                <td>{won(t(s => s.groupFee))}</td>
                 <td>{won(t(s => s.pay))}</td><td />
                 <td>{won(t(s => s.incomeTax))}</td>
                 <td>{won(t(s => s.localTax))}</td>
@@ -231,7 +237,7 @@ export function PayslipTab({ ledger, settled, year, defaultMonth }: { ledger: Le
           </table>
         </div>
       </div>
-      <p className="fee-hint">지급액 = 매출 × 0.99 × 0.9 × 분배율 + 추가금액 + 그룹레슨 강사료. 소득세 3%, 지방소득세 0.3% (각 10원 미만 절사).</p>
+      <p className="fee-hint">지급액 = 매출 분배(매출 × 0.99 × 0.9 × 분배율) + 추가금액 + 그룹레슨 강사료. 그룹레슨 강사료는 매출에 넣지 않고 지급액에 바로 더하며, 학원 분배금에서 빠집니다. 소득세 3%, 지방소득세 0.3% (각 10원 미만 절사).</p>
     </div>
   )
 }
