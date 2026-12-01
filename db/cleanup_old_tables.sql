@@ -5,7 +5,7 @@ do $$
 declare t text; r record;
 begin
   foreach t in array array['lesson_slots', 'lesson_applications', 'payment_receipts', 'payments', 'lesson_plans', 'lesson_programs',
-    'months', 'coach_blocks', 'family_members', 'member_applications', 'notifications', 'push_subscriptions'] loop
+    'months', 'coach_blocks', 'family_members', 'member_applications', 'notifications', 'push_subscriptions', 'wta_config'] loop
     execute format('drop table if exists public.%I cascade', t);
   end loop;
   for r in select p.oid::regprocedure as sig from pg_proc p join pg_namespace n on n.oid = p.pronamespace
