@@ -5,7 +5,7 @@ import { MONTHS, won } from '@/lib/feeCalc'
 import { api } from './FeeApp'
 
 interface Row {
-  id: string; amount: number; method: 'card' | 'cash'; has_receipt: boolean
+  id: string; amount: number; method: 'card' | 'cash'; has_receipt: boolean; memo: string | null
   created_by_name: string | null; created_at: string; member_name: string; coach_name: string
 }
 
@@ -74,7 +74,7 @@ export default function EntriesTab({ year, defaultMonth, reload }: { year: numbe
             <h2>🧾 {year}년 {month}월분 결제 입력 내역</h2>
             <div className="fee-scroll">
               <table className="fee-table">
-                <thead><tr><th>입력일시</th><th>강사</th><th className="stick">회원</th><th>금액</th><th>방법</th><th>영수증</th><th>입력자</th><th className="no-print" /></tr></thead>
+                <thead><tr><th>입력일시</th><th>강사</th><th className="stick">회원</th><th>금액</th><th>방법</th><th>영수증</th><th>메모</th><th>입력자</th><th className="no-print" /></tr></thead>
                 <tbody>
                   {rows.map(r => (
                     <tr key={r.id}>
@@ -84,11 +84,12 @@ export default function EntriesTab({ year, defaultMonth, reload }: { year: numbe
                       <td style={{ fontWeight: 700 }}>{won(r.amount)}</td>
                       <td className="c" style={{ color: r.method === 'cash' ? '#92400e' : '#1e40af', fontWeight: 700 }}>{r.method === 'cash' ? '현금' : '카드·이체'}</td>
                       <td className="c">{r.has_receipt ? <button className="fee-btn" onClick={() => openReceipt(r.id)}>보기</button> : <span className="fee-zero">없음</span>}</td>
+                      <td className="l" style={{ whiteSpace: 'normal', minWidth: '8rem', maxWidth: '18rem' }}>{r.memo ?? ''}</td>
                       <td className="c">{r.created_by_name ?? ''}</td>
                       <td className="no-print c"><button className="fee-del" title="입력 취소" onClick={() => cancel(r)}>×</button></td>
                     </tr>
                   ))}
-                  {rows.length === 0 && <tr><td colSpan={8} className="c" style={{ padding: '2rem', color: '#9ca3af' }}>이 달에 입력된 결제가 없습니다.</td></tr>}
+                  {rows.length === 0 && <tr><td colSpan={9} className="c" style={{ padding: '2rem', color: '#9ca3af' }}>이 달에 입력된 결제가 없습니다.</td></tr>}
                 </tbody>
               </table>
             </div>

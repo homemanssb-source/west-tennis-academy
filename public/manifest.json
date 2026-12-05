@@ -1,10 +1,10 @@
-﻿{
+{
   "name": "West Tennis Academy",
   "short_name": "WTA",
-  "description": "서부 테니스 아카데미 앱",
+  "description": "서부 테니스 아카데미 운영 관리",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#16A34A",
+  "background_color": "#FFF2E2",
   "theme_color": "#16A34A",
   "orientation": "portrait",
   "icons": [
@@ -21,7 +21,7 @@
       "purpose": "any"
     },
     {
-      "src": "/icon-512.png",
+      "src": "/icon-maskable-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"

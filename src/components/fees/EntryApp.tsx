@@ -3,10 +3,11 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { normName } from '@/lib/feeNames'
+import { cacheGet, cacheSet } from '@/lib/screenCache'
 
 interface Coach { id: string; name: string }
 interface Member { id: string; coach_id: string; name: string }
-interface Entry { id: string; amount: number; method: 'card' | 'cash'; has_receipt: boolean; created_by_name: string | null; created_at: string; can_delete: boolean }
+interface Entry { id: string; amount: number; method: 'card' | 'cash'; has_receipt: boolean; memo: string | null; created_by_name: string | null; created_at: string; can_delete: boolean }
 interface MemberMonth { amount: number; mark: string | null; entries: Entry[] }
 
 const won = (n: number) => n.toLocaleString('ko-KR')
@@ -37,8 +38,9 @@ export default function EntryApp({ home }: { home: string }) {
   const now = new Date()
   const [year, setYear] = useState(now.getFullYear())
   const [month, setMonth] = useState(now.getMonth() + 1)
-  const [coaches, setCoaches] = useState<Coach[]>([])
-  const [members, setMembers] = useState<Member[]>([])
+  const cached = cacheGet<{ coaches: Coach[]; members: Member[] }>('entry:list')
+  const [coaches, setCoaches] = useState<Coach[]>(cached?.coaches ?? [])
+  const [members, setMembers] = useState<Member[]>(cached?.members ?? [])
   const [error, setError] = useState('')
   const [coachQ, setCoachQ] = useState('')
   const [coachId, setCoachId] = useState('')
@@ -49,6 +51,7 @@ export default function EntryApp({ home }: { home: string }) {
 
   const [amount, setAmount] = useState('')
   const [cash, setCash] = useState(false)
+  const [memo, setMemo] = useState('')
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState('')
   const [saving, setSaving] = useState(false)
@@ -56,7 +59,7 @@ export default function EntryApp({ home }: { home: string }) {
 
   useEffect(() => {
     fetch('/api/fees/entry').then(json)
-      .then(d => { setCoaches(d.coaches); setMembers(d.members) })
+      .then(d => { setCoaches(d.coaches); setMembers(d.members); cacheSet('entry:list', { coaches: d.coaches, members: d.members }) })
       .catch(e => setError(e.message))
   }, [])
 
@@ -75,7 +78,7 @@ export default function EntryApp({ home }: { home: string }) {
     setFile(f)
     setPreview(f ? URL.createObjectURL(f) : '')
   }
-  const resetForm = () => { setAmount(''); setCash(false); pickFile(null) }
+  const resetForm = () => { setAmount(''); setCash(false); setMemo(''); pickFile(null) }
   const pickMember = (m: Member | null) => { setMember(m); setInfo(null); setNotice(''); resetForm() }
   const pickCoach = (id: string) => { setCoachId(id); setMemberQ(''); pickMember(null) }
   const moveMonth = (delta: number) => {
@@ -116,6 +119,7 @@ export default function EntryApp({ home }: { home: string }) {
       const fd = new FormData()
       fd.set('member_id', member.id); fd.set('year', String(year)); fd.set('month', String(month))
       fd.set('amount', String(value)); fd.set('method', cash ? 'cash' : 'card')
+      if (memo.trim()) fd.set('memo', memo.trim())
       if (file) fd.set('receipt', await shrink(file), 'receipt.jpg')
       await fetch('/api/fees/entry', { method: 'POST', body: fd }).then(json)
       setNotice(`${member.name} ${month}월 ${won(value)}원 입력 완료${cash ? ' (현금)' : ''}`)
@@ -189,6 +193,7 @@ export default function EntryApp({ home }: { home: string }) {
                     <span>{new Date(e.created_at).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })}</span>
                     <b>{won(e.amount)}원</b>
                     <span className={'en-tag ' + e.method}>{e.method === 'cash' ? '현금' : '영수증'}</span>
+                    {e.memo && <span className="en-memo">{e.memo}</span>}
                     {e.can_delete && <button className="en-x" onClick={() => cancel(e)}>취소</button>}
                   </div>
                 ))}
@@ -216,6 +221,10 @@ export default function EntryApp({ home }: { home: string }) {
                 {preview && <img src={preview} alt="영수증 미리보기" className="en-preview" />}
               </>
             )}
+
+            <label className="en-label">메모 <span className="en-muted">(선택)</span></label>
+            <textarea className="en-input" rows={2} maxLength={200} placeholder="예: 12월분 일부, 형제 할인, 계좌이체 입금자명"
+              value={memo} onChange={e => setMemo(e.target.value)} style={{ resize: 'vertical', fontFamily: 'inherit' }} />
 
             <button className="en-save" disabled={!canSave} onClick={save}>
               {saving ? '저장 중...' : !amountOk ? '금액을 입력하세요' : !cash && !file ? '영수증을 첨부하세요' : '입력하기'}
@@ -253,6 +262,7 @@ const CSS = `
 .en-entry { display: flex; align-items: center; gap: 0.5rem; padding-top: 6px; font-size: 0.82rem; }
 .en-tag { font-size: 0.7rem; font-weight: 700; padding: 1px 8px; border-radius: 9999px; background: #dbeafe; color: #1e40af; }
 .en-tag.cash { background: #fef3c7; color: #92400e; }
+.en-memo { color: #6b7280; font-size: 0.78rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .en-x { margin-left: auto; border: 1px solid #fecaca; background: white; color: #b91c1c; border-radius: 0.5rem; font-size: 0.75rem; padding: 2px 8px; cursor: pointer; }
 .en-label { display: block; font-size: 0.78rem; font-weight: 700; color: #6b7280; margin: 0.875rem 0 0.375rem; }
 .en-check { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.875rem; font-size: 0.9rem; font-weight: 600; cursor: pointer; }

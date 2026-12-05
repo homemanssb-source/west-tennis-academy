@@ -33,7 +33,7 @@ export async function GET(req: NextRequest) {
   if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) return fail('잘못된 요청입니다')
   const [cell, entries] = await Promise.all([
     supabaseAdmin.from('fee_payments').select('amount, mark').eq('member_id', memberId).eq('year', year).eq('month', month).maybeSingle(),
-    supabaseAdmin.from('fee_entries').select('id, amount, method, receipt_path, created_by, created_by_name, created_at')
+    supabaseAdmin.from('fee_entries').select('id, amount, method, receipt_path, memo, created_by, created_by_name, created_at')
       .eq('member_id', memberId).eq('year', year).eq('month', month).order('created_at', { ascending: false }),
   ])
   const err = cell.error ?? entries.error
@@ -42,7 +42,7 @@ export async function GET(req: NextRequest) {
     amount: cell.data?.amount ?? 0,
     mark: cell.data?.mark ?? null,
     entries: (entries.data ?? []).map(e => ({
-      id: e.id, amount: e.amount, method: e.method, has_receipt: !!e.receipt_path,
+      id: e.id, amount: e.amount, method: e.method, has_receipt: !!e.receipt_path, memo: e.memo ?? null,
       created_by_name: e.created_by_name, created_at: e.created_at,
       can_delete: g.role === 'owner' || e.created_by === g.id,
     })),
@@ -60,6 +60,7 @@ export async function POST(req: NextRequest) {
   const year = Number(form.get('year')), month = Number(form.get('month')), amount = Number(form.get('amount'))
   const method = String(form.get('method') ?? '')
   const file = form.get('receipt')
+  const memo = String(form.get('memo') ?? '').trim().slice(0, 200) || null
 
   if (!memberId || !Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) return fail('잘못된 요청입니다')
   if (!Number.isInteger(amount) || amount <= 0 || amount > 100_000_000) return fail('금액을 올바르게 입력하세요')
@@ -86,7 +87,7 @@ export async function POST(req: NextRequest) {
   }
 
   const { data: entry, error } = await supabaseAdmin.from('fee_entries')
-    .insert({ member_id: memberId, year, month, amount, method, receipt_path: receiptPath, created_by: g.id, created_by_name: g.name })
+    .insert({ member_id: memberId, year, month, amount, method, receipt_path: receiptPath, memo, created_by: g.id, created_by_name: g.name })
     .select('id').single()
   if (error) {
     if (receiptPath) await supabaseAdmin.storage.from(BUCKET).remove([receiptPath])

@@ -1,8 +1,9 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Ledger, settleAll } from '@/lib/feeCalc'
+import { cacheGet, cacheSet } from '@/lib/screenCache'
 import LedgerTab from './LedgerTab'
 import { DashboardTab, PayslipTab, PayersTab, ProfitTab } from './Reports'
 import DepositsTab from './DepositsTab'
@@ -34,16 +35,19 @@ export default function FeeApp({ home, isOwner }: { home: string; isOwner: boole
   const now = new Date()
   const [year, setYear] = useState(now.getFullYear())
   const [tab, setTab] = useState<TabKey>('ledger')
-  const [ledger, setLedger] = useState<Ledger | null>(null)
+  // 방금 본 장부가 있으면 그것부터 보여주고, 서버에서 새로 받아 바꾼다
+  const [ledger, setLedger] = useState<Ledger | null>(() => cacheGet<Ledger>('fees:' + now.getFullYear()) ?? null)
+  const edits = useRef(0)   // 화면에서 고친 횟수 — 늦게 도착한 예전 응답이 방금 고친 내용을 덮지 않게 한다
   const [error, setError] = useState('')
 
   const [tick, setTick] = useState(0)   // 저장 실패 시 서버 값으로 다시 읽기
 
   useEffect(() => {
     let alive = true
+    const editsAtStart = edits.current
     api('/api/fees?year=' + year, 'GET')
       .then(d => {
-        if (!alive) return
+        if (!alive || edits.current !== editsAtStart) return
         setError('')
         setLedger({ coaches: d.coaches, members: d.members, payments: d.payments, coachMonths: d.coachMonths, priorStops: d.priorStops ?? [], baseTerms: d.baseTerms ?? [] })
       })
@@ -55,7 +59,10 @@ export default function FeeApp({ home, isOwner }: { home: string; isOwner: boole
     return () => { alive = false }
   }, [year, tick])
 
-  const changeYear = (delta: number) => { setLedger(null); setError(''); setYear(y => y + delta) }
+  useEffect(() => { if (ledger) cacheSet('fees:' + year, ledger) }, [ledger, year])
+
+  const changeYear = (delta: number) => { setLedger(cacheGet<Ledger>('fees:' + (year + delta)) ?? null); setError(''); setYear(y => y + delta) }
+  const editLedger = (fn: (prev: Ledger | null) => Ledger | null) => { edits.current++; setLedger(fn) }
   const reload = () => setTick(t => t + 1)
 
   const settled = useMemo(() => (ledger ? settleAll(ledger) : {}), [ledger])
@@ -90,7 +97,7 @@ export default function FeeApp({ home, isOwner }: { home: string; isOwner: boole
         )}
         {!ledger && !error && <div className="fee-empty">불러오는 중...</div>}
         {ledger && tab === 'ledger' && (
-          <LedgerTab ledger={ledger} setLedger={setLedger} settled={settled} year={year} isOwner={isOwner} defaultMonth={defaultMonth} reload={reload} />
+          <LedgerTab ledger={ledger} setLedger={editLedger} settled={settled} year={year} isOwner={isOwner} defaultMonth={defaultMonth} reload={reload} />
         )}
         {ledger && tab === 'entries' && <EntriesTab year={year} defaultMonth={defaultMonth} reload={reload} />}
         {ledger && tab === 'payers' && <PayersTab ledger={ledger} year={year} defaultMonth={defaultMonth} />}

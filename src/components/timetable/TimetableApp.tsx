@@ -1,12 +1,13 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import {
   STEP, DAY_START, DAY_END, WEEKDAYS, SLOT_MINS, TtCoach, TtHours, TtSlot,
   slotKey, hhmm, isWorking, slotLabel, toRanges,
 } from '@/lib/timetable'
 import { PayState, cellState, makePayLookup } from '@/lib/feeNames'
+import { cacheGet, cacheSet } from '@/lib/screenCache'
 
 type SlotMap = Record<string, string[]>
 type HoursMap = Record<string, TtHours>
@@ -40,7 +41,8 @@ const PAY_LABEL: Record<PayState, string> = { paid: '결제 완료', unpaid: '�
 export default function TimetableApp({ home, canEdit }: { home: string; canEdit: boolean }) {
   const now = new Date()
   const [ym, setYm] = useState({ year: now.getFullYear(), month: now.getMonth() + 1 })
-  const [data, setData] = useState<Data | null>(null)
+  const [data, setData] = useState<Data | null>(() => cacheGet<Data>(`tt:${now.getFullYear()}-${now.getMonth() + 1}`) ?? null)
+  const edits = useRef(0)   // 늦게 도착한 예전 응답이 방금 고친 내용을 덮지 않게 한다
   const [error, setError] = useState('')
   const [tick, setTick] = useState(0)
   const [view, setView] = useState<View>('coach')
@@ -51,9 +53,10 @@ export default function TimetableApp({ home, canEdit }: { home: string; canEdit:
 
   useEffect(() => {
     let alive = true
+    const editsAtStart = edits.current
     api(`/api/timetable?year=${ym.year}&month=${ym.month}`, 'GET')
       .then(d => {
-        if (!alive) return
+        if (!alive || edits.current !== editsAtStart) return
         const slots: SlotMap = {}
         for (const s of d.slots as TtSlot[]) slots[slotKey(s.coach_id, s.weekday, s.start_min)] = s.names
         const hours: HoursMap = {}
@@ -65,16 +68,22 @@ export default function TimetableApp({ home, canEdit }: { home: string; canEdit:
     return () => { alive = false }
   }, [tick, ym])
 
+  useEffect(() => { if (data) cacheSet(`tt:${ym.year}-${ym.month}`, data) }, [data, ym])
+
   const lookup = useMemo(() => makePayLookup(data?.members ?? []), [data])
-  const moveMonth = (delta: number) => setYm(prev => {
-    const d = new Date(prev.year, prev.month - 1 + delta, 1)
-    return { year: d.getFullYear(), month: d.getMonth() + 1 }
-  })
+  const moveMonth = (delta: number) => {
+    const d = new Date(ym.year, ym.month - 1 + delta, 1)
+    const next = { year: d.getFullYear(), month: d.getMonth() + 1 }
+    // 달마다 시간표가 다르므로 다른 달의 표를 잠깐이라도 보여주지 않는다
+    setData(cacheGet<Data>(`tt:${next.year}-${next.month}`) ?? null)
+    setYm(next)
+  }
 
   const failed = (e: unknown) => { alert((e as Error).message); setTick(t => t + 1) }
 
   /** 여러 칸을 한 번에 저장 (names 가 비면 칸을 비움). 보고 있는 달부터 적용되고 이전 달 시간표는 그대로다. */
   const saveCells = (cId: string, weekday: number, cells: { start_min: number; names: string[] }[]) => {
+    edits.current++
     setData(prev => {
       if (!prev) return prev
       const slots = { ...prev.slots }
@@ -89,6 +98,7 @@ export default function TimetableApp({ home, canEdit }: { home: string; canEdit:
   }
 
   const saveHours = (h: TtHours) => {
+    edits.current++
     setData(prev => prev && { ...prev, hours: { ...prev.hours, [hoursKey(h.coach_id, h.weekday)]: h } })
     api('/api/timetable/hours', 'PUT', h).catch(failed)
   }

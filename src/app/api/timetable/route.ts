@@ -13,24 +13,27 @@ export async function GET(req: NextRequest) {
   const monthRaw = parseInt(req.nextUrl.searchParams.get('month') ?? '', 10)
   const month = monthRaw >= 1 && monthRaw <= 12 ? monthRaw : now.getMonth() + 1
 
-  const [coaches, slots, hours, members] = await Promise.all([
+  const paidPage = (from: number) => supabaseAdmin.from('fee_payments').select('member_id')
+    .eq('year', year).eq('month', month).gt('amount', 0).order('member_id').range(from, from + 999)
+
+  const [coaches, slots, hours, members, paid] = await Promise.all([
     supabaseAdmin.from('fee_coaches').select('id, name').eq('is_active', true).order('sort_order'),
     // 그 달에 유효한 칸만: 그 달 이전에 시작했고 아직 끝나지 않은 것
     supabaseAdmin.from('tt_slots').select('coach_id, weekday, start_min, names')
       .lte('from_ym', year * 12 + month).or(`until_ym.is.null,until_ym.gt.${year * 12 + month}`).limit(10000),
     supabaseAdmin.from('tt_coach_hours').select('coach_id, weekday, is_off, start_min, end_min'),
     supabaseAdmin.from('fee_members').select('id, coach_id, name').order('name').limit(5000),
+    paidPage(0),
   ])
-  const err = coaches.error ?? slots.error ?? hours.error ?? members.error
+  const err = coaches.error ?? slots.error ?? hours.error ?? members.error ?? paid.error
   if (err) return fail(err.message, 500)
 
-  const paidIds = new Set<string>()
-  for (let from = 0; ; from += 1000) {
-    const { data, error } = await supabaseAdmin.from('fee_payments').select('member_id')
-      .eq('year', year).eq('month', month).gt('amount', 0).order('member_id').range(from, from + 999)
+  const paidIds = new Set<string>((paid.data ?? []).map(r => r.member_id))
+  for (let from = 1000, last = paid.data?.length ?? 0; last === 1000; from += 1000) {
+    const { data, error } = await paidPage(from)
     if (error) return fail(error.message, 500)
     for (const r of data ?? []) paidIds.add(r.member_id)
-    if (!data || data.length < 1000) break
+    last = data?.length ?? 0
   }
 
   return ok({
