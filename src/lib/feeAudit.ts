@@ -36,3 +36,11 @@ export async function memberLabel(memberId: string): Promise<{ member_name: stri
   const coach = data?.coach as { name: string } | { name: string }[] | null | undefined
   return { member_name: data?.name ?? null, coach_name: (Array.isArray(coach) ? coach[0]?.name : coach?.name) ?? null }
 }
+
+/** 경고등용: 최근 7일 동안 취소된 결제 입력 건수 */
+export async function recentCancelCount(): Promise<number> {
+  const since = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString()
+  const { count } = await supabaseAdmin.from('fee_audit').select('id', { count: 'exact', head: true })
+    .eq('action', 'entry_cancel').gte('at', since)
+  return count ?? 0
+}

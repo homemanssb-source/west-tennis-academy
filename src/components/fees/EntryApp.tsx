@@ -62,6 +62,7 @@ export default function EntryApp({ home }: { home: string }) {
   const [mine, setMine] = useState<Mine[] | null>(null)
   const [mineTick, setMineTick] = useState(0)
   const [mineQ, setMineQ] = useState('')
+  const [cancels, setCancels] = useState<{ id: string; at: string; actor_name: string | null; member_name: string | null; coach_name: string | null; before_value: string | null; after_value: string | null }[]>([])
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
 
@@ -93,6 +94,15 @@ export default function EntryApp({ home }: { home: string }) {
     setFiles(prev => prev.filter((_, k) => k !== i))
     setPreviews(prev => prev.filter((_, k) => k !== i))
   }
+
+  // 이 달 취소 내역 (경고 표시)
+  useEffect(() => {
+    let alive = true
+    fetch(`/api/fees/entry?cancels=1&year=${year}&month=${month}`).then(json)
+      .then(d => { if (alive && Array.isArray(d)) setCancels(d) })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [year, month, mineTick])
 
   // 이 달에 입력된 내역 전체 — 다른 사람이 넣은 것도 메모·영수증을 확인할 수 있다
   useEffect(() => {
@@ -185,6 +195,18 @@ export default function EntryApp({ home }: { home: string }) {
 
       <div className="en-body">
         {error && <div className="en-error">{error}</div>}
+        {cancels.length > 0 && (
+          <div className="en-error" style={{ fontWeight: 400 }}>
+            <b>⚠ {month}월분 결제 입력 취소 {cancels.length}건</b>
+            {cancels.map(a => (
+              <div key={a.id} style={{ marginTop: 4 }}>
+                {new Date(a.at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                {' · '}{a.coach_name} <b>{a.member_name}</b> {(a.before_value ?? '').replace(' 입력', '')}원 취소
+                {' · '}취소한 사람: <b>{a.actor_name ?? '-'}</b>
+              </div>
+            ))}
+          </div>
+        )}
 
         <section className="en-card">
           <h2>1. 선생님</h2>

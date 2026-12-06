@@ -2,10 +2,13 @@ import { redirect } from 'next/navigation'
 import { getSession } from '@/lib/session'
 import Link from 'next/link'
 import LogoutButton from '@/components/LogoutButton'
+import { recentCancelCount } from '@/lib/feeAudit'
 
 export default async function PaymentHomePage() {
   const session = await getSession()
   if (!session || !['owner','payment'].includes(session.role)) redirect('/auth/payment')
+
+  const cancels = await recentCancelCount()
 
   const menus = [
     { emoji: '🗓️', label: '주간 시간표', sub: '수업 시간표 · 결제 여부 확인 · 빈 시간 찾기', href: '/payment/timetable' },
@@ -36,7 +39,12 @@ export default async function PaymentHomePage() {
             <div style={{ background: 'white', border: '1.5px solid #f3f4f6', borderRadius: '1rem', padding: '1.25rem', display: 'flex', alignItems: 'center', gap: '0.875rem', boxShadow: '0 1px 3px rgba(0,0,0,.05)' }}>
               <div style={{ fontSize: '1.75rem' }}>{m.emoji}</div>
               <div style={{ flex: 1 }}>
-                <div style={{ fontWeight: 700, fontSize: '0.9rem', color: '#111827' }}>{m.label}</div>
+                <div style={{ fontWeight: 700, fontSize: '0.9rem', color: '#111827' }}>
+                  {m.label}
+                  {m.href === '/payment/entry' && cancels > 0 && (
+                    <span style={{ marginLeft: 8, background: '#dc2626', color: 'white', borderRadius: 9999, padding: '1px 8px', fontSize: '0.7rem', fontWeight: 700 }}>⚠ 취소 {cancels}건</span>
+                  )}
+                </div>
                 <div style={{ fontSize: '0.75rem', color: '#9ca3af', marginTop: '2px' }}>{m.sub}</div>
               </div>
               <div style={{ color: '#d1d5db' }}>›</div>

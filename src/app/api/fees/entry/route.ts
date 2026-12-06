@@ -25,6 +25,7 @@ function pathsOf(e: { receipt_paths?: string[] | null; receipt_path?: string | n
  *   ?member_id=&year=&month=     → 그 회원의 해당 월 입력 금액과 입력 기록(메모·영수증 장수)
  *   ?list=1&year=&month=         → 그 달에 입력된 기록 전체 (누가 넣었는지 포함)
  *   ?receipts=<입력 id>          → 그 입력의 영수증 사진 주소들(5분간 유효)
+ *   ?cancels=1&year=&month=      → 그 달 결제 입력 취소 내역 (경고 표시용)
  */
 export async function GET(req: NextRequest) {
   const g = await requireRole('owner', 'payment')
@@ -43,6 +44,15 @@ export async function GET(req: NextRequest) {
 
   const year = Number(sp.get('year')), month = Number(sp.get('month'))
   const periodOk = Number.isInteger(year) && Number.isInteger(month) && month >= 1 && month <= 12
+
+  if (sp.get('cancels')) {
+    if (!periodOk) return fail('잘못된 요청입니다')
+    const { data, error } = await supabaseAdmin.from('fee_audit')
+      .select('id, at, actor_name, member_name, coach_name, before_value, after_value')
+      .eq('action', 'entry_cancel').eq('year', year).eq('month', month).order('at', { ascending: false }).limit(200)
+    if (error) return fail(error.message, 500)
+    return ok(data, { sensitive: true })
+  }
 
   if (sp.get('list')) {
     if (!periodOk) return fail('잘못된 요청입니다')

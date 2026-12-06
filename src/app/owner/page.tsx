@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation'
 import { getSession } from '@/lib/session'
 import Link from 'next/link'
 import LogoutButton from '@/components/LogoutButton'
-import { supabaseAdmin } from '@/lib/supabase-admin'
+import { recentCancelCount } from '@/lib/feeAudit'
 
 const MENUS = [
   { emoji: '🗓️', label: '주간 시간표', sub: '수업 넣고 빼기 · 결제 여부 · 빈 시간 찾기', href: '/payment/timetable' },
@@ -13,19 +13,12 @@ const MENUS = [
   { emoji: '⚙️', label: '설정', sub: '결제담당 계정 · PIN 초기화', href: '/owner/settings' },
 ]
 
-async function recentCancels(): Promise<number> {
-  const since = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString()
-  const { count } = await supabaseAdmin.from('fee_audit').select('id', { count: 'exact', head: true })
-    .eq('action', 'entry_cancel').gte('at', since)
-  return count ?? 0
-}
-
 export default async function OwnerHome() {
   const session = await getSession()
   if (!session || session.role !== 'owner') redirect('/auth/owner')
 
   // 경고등: 최근 7일 동안 취소된 결제 입력 건수
-  const cancels = await recentCancels()
+  const cancels = await recentCancelCount()
 
   return (
     <div style={{ background: '#f9fafb', minHeight: '100vh' }}>
