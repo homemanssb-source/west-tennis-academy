@@ -35,6 +35,7 @@ export default function EntriesTab({ year, defaultMonth, reload }: { year: numbe
   }, [year, month, tick])
 
   const [viewing, setViewing] = useState<Row | null>(null)
+  const [q, setQ] = useState('')
 
   const cancel = async (r: Row) => {
     if (!confirm(`${r.member_name} ${won(r.amount)}원 입력을 취소할까요?\n장부 금액에서 빠지고 영수증도 삭제됩니다.`)) return
@@ -45,6 +46,9 @@ export default function EntriesTab({ year, defaultMonth, reload }: { year: numbe
     } catch (e) { alert((e as Error).message) }
   }
 
+  const key = q.replace(/\s+/g, '')
+  const shown = (rows ?? []).filter(r => !key
+    || [r.member_name, r.coach_name, r.memo ?? '', r.created_by_name ?? ''].some(t => t.replace(/\s+/g, '').includes(key)))
   const total = (rows ?? []).reduce((a, r) => a + r.amount, 0)
   const cash = (rows ?? []).filter(r => r.method === 'cash')
 
@@ -55,6 +59,7 @@ export default function EntriesTab({ year, defaultMonth, reload }: { year: numbe
         <select className="fee-select" value={month} onChange={e => { setRows(null); setMonth(Number(e.target.value)) }}>
           {MONTHS.map(m => <option key={m} value={m}>{m}월분</option>)}
         </select>
+        <input className="fee-input" style={{ width: 220 }} placeholder="회원·강사·메모·입력자 검색" value={q} onChange={e => setQ(e.target.value)} />
       </div>
       {error && <div className="fee-error">{error}</div>}
       {!rows && !error && <div className="fee-empty">불러오는 중...</div>}
@@ -71,7 +76,7 @@ export default function EntriesTab({ year, defaultMonth, reload }: { year: numbe
               <table className="fee-table">
                 <thead><tr><th>입력일시</th><th>강사</th><th className="stick">회원</th><th>금액</th><th>방법</th><th>영수증</th><th>메모</th><th>입력자</th><th className="no-print" /></tr></thead>
                 <tbody>
-                  {rows.map(r => (
+                  {shown.map(r => (
                     <tr key={r.id}>
                       <td className="c">{new Date(r.created_at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</td>
                       <td className="c">{r.coach_name}</td>
@@ -84,6 +89,7 @@ export default function EntriesTab({ year, defaultMonth, reload }: { year: numbe
                       <td className="no-print c"><button className="fee-del" title="입력 취소" onClick={() => cancel(r)}>×</button></td>
                     </tr>
                   ))}
+                  {rows.length > 0 && shown.length === 0 && <tr><td colSpan={9} className="c" style={{ padding: '2rem', color: '#9ca3af' }}>검색 결과가 없습니다.</td></tr>}
                   {rows.length === 0 && <tr><td colSpan={9} className="c" style={{ padding: '2rem', color: '#9ca3af' }}>이 달에 입력된 결제가 없습니다.</td></tr>}
                 </tbody>
               </table>

@@ -61,6 +61,7 @@ export default function EntryApp({ home }: { home: string }) {
   const [showMine, setShowMine] = useState(false)
   const [mine, setMine] = useState<Mine[] | null>(null)
   const [mineTick, setMineTick] = useState(0)
+  const [mineQ, setMineQ] = useState('')
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
 
@@ -163,6 +164,11 @@ export default function EntryApp({ home }: { home: string }) {
       setMineTick(t => t + 1)
     } catch (err) { alert((err as Error).message) }
   }
+
+  // 입력 내역 검색: 회원·강사·메모·입력자 이름으로 찾는다
+  const mineKey = normName(mineQ)
+  const shownMine = (mine ?? []).filter(r => !mineKey
+    || [r.member_name, r.coach_name, r.memo ?? '', r.created_by_name].some(t => normName(t).includes(mineKey)))
 
   return (
     <div className="en-wrap">
@@ -284,7 +290,10 @@ export default function EntryApp({ home }: { home: string }) {
             <div className="en-muted">불러오는 중...</div>
           ) : mine.length === 0 ? (
             <div className="en-muted">이 달에 입력된 내역이 없습니다.</div>
-          ) : mine.map(r => (
+          ) : (<>
+            <input className="en-input" style={{ marginBottom: '0.375rem' }} placeholder="회원·강사·메모·입력자 검색" value={mineQ} onChange={e => setMineQ(e.target.value)} />
+            {shownMine.length === 0 && <div className="en-muted" style={{ padding: '0.5rem 0' }}>검색 결과가 없습니다.</div>}
+            {shownMine.map(r => (
             <div key={r.id} className="en-mine">
               <div className="en-entry" style={{ paddingTop: 0 }}>
                 <b>{r.member_name}</b>
@@ -300,6 +309,7 @@ export default function EntryApp({ home }: { home: string }) {
               {r.memo && <div className="en-memo">📝 {r.memo}</div>}
             </div>
           ))}
+          </>)}
         </section>
 
         {viewing && <ReceiptViewer entryId={viewing.id} title={viewing.title} onClose={() => setViewing(null)} />}
