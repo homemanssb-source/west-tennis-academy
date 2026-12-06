@@ -13,15 +13,19 @@ const MENUS = [
   { emoji: '⚙️', label: '설정', sub: '결제담당 계정 · PIN 초기화', href: '/owner/settings' },
 ]
 
+async function recentCancels(): Promise<number> {
+  const since = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString()
+  const { count } = await supabaseAdmin.from('fee_audit').select('id', { count: 'exact', head: true })
+    .eq('action', 'entry_cancel').gte('at', since)
+  return count ?? 0
+}
+
 export default async function OwnerHome() {
   const session = await getSession()
   if (!session || session.role !== 'owner') redirect('/auth/owner')
 
   // 경고등: 최근 7일 동안 취소된 결제 입력 건수
-  const since = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString()
-  const { count } = await supabaseAdmin.from('fee_audit').select('id', { count: 'exact', head: true })
-    .eq('action', 'entry_cancel').gte('at', since)
-  const cancels = count ?? 0
+  const cancels = await recentCancels()
 
   return (
     <div style={{ background: '#f9fafb', minHeight: '100vh' }}>
