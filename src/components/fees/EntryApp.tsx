@@ -9,7 +9,7 @@ import ReceiptViewer from './ReceiptViewer'
 interface Coach { id: string; name: string }
 interface Member { id: string; coach_id: string; name: string }
 interface Entry { id: string; amount: number; method: 'card' | 'cash'; has_receipt: boolean; receipt_count: number; memo: string | null; created_by_name: string | null; created_at: string; can_delete: boolean }
-interface Mine { id: string; amount: number; method: 'card' | 'cash'; memo: string | null; created_at: string; receipt_count: number; member_name: string; coach_name: string }
+interface Mine { id: string; amount: number; method: 'card' | 'cash'; memo: string | null; created_at: string; receipt_count: number; member_name: string; coach_name: string; created_by_name: string; is_mine: boolean }
 const MAX_RECEIPTS = 5
 interface MemberMonth { amount: number; mark: string | null; entries: Entry[] }
 
@@ -93,11 +93,11 @@ export default function EntryApp({ home }: { home: string }) {
     setPreviews(prev => prev.filter((_, k) => k !== i))
   }
 
-  // 내가 이 달에 입력한 내역 (메모·영수증 확인용)
+  // 이 달에 입력된 내역 전체 — 다른 사람이 넣은 것도 메모·영수증을 확인할 수 있다
   useEffect(() => {
     if (!showMine) return
     let alive = true
-    fetch(`/api/fees/entry?mine=1&year=${year}&month=${month}`).then(json)
+    fetch(`/api/fees/entry?list=1&year=${year}&month=${month}`).then(json)
       .then(d => { if (alive) setMine(d) })
       .catch(e => { if (alive) setError(e.message) })
     return () => { alive = false }
@@ -277,13 +277,13 @@ export default function EntryApp({ home }: { home: string }) {
         {notice && <div className="en-notice">✓ {notice}</div>}
 
         <section className="en-card">
-          <h2>내가 입력한 내역 <span className="en-muted">({month}월분)</span></h2>
+          <h2>입력 내역 <span className="en-muted">({month}월분 · 전체{mine ? ` ${mine.length}건` : ''})</span></h2>
           {!showMine ? (
             <button className="en-link" style={{ padding: 0 }} onClick={() => setShowMine(true)}>메모·영수증 확인하기</button>
           ) : !mine ? (
             <div className="en-muted">불러오는 중...</div>
           ) : mine.length === 0 ? (
-            <div className="en-muted">이 달에 입력한 내역이 없습니다.</div>
+            <div className="en-muted">이 달에 입력된 내역이 없습니다.</div>
           ) : mine.map(r => (
             <div key={r.id} className="en-mine">
               <div className="en-entry" style={{ paddingTop: 0 }}>
@@ -295,7 +295,7 @@ export default function EntryApp({ home }: { home: string }) {
                   <button className="en-view" onClick={() => setViewing({ id: r.id, title: `${r.member_name} · ${won(r.amount)}원` })}>영수증 {r.receipt_count}장 보기</button>
                 )}
               </div>
-              <div className="en-muted">{new Date(r.created_at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</div>
+              <div className="en-muted">{new Date(r.created_at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} · 입력: {r.created_by_name || '-'}{r.is_mine ? ' (나)' : ''}</div>
               {r.memo && <div className="en-memo">📝 {r.memo}</div>}
             </div>
           ))}

@@ -23,7 +23,7 @@ function pathsOf(e: { receipt_paths?: string[] | null; receipt_path?: string | n
  * 결제 입력 화면용 조회 (대표, 결제담당).
  *   (인자 없음)                  → 강사 목록 + 회원명 목록 (금액 없음)
  *   ?member_id=&year=&month=     → 그 회원의 해당 월 입력 금액과 입력 기록(메모·영수증 장수)
- *   ?mine=1&year=&month=         → 내가 입력한 그 달 기록
+ *   ?list=1&year=&month=         → 그 달에 입력된 기록 전체 (누가 넣었는지 포함)
  *   ?receipts=<입력 id>          → 그 입력의 영수증 사진 주소들(5분간 유효)
  */
 export async function GET(req: NextRequest) {
@@ -44,14 +44,15 @@ export async function GET(req: NextRequest) {
   const year = Number(sp.get('year')), month = Number(sp.get('month'))
   const periodOk = Number.isInteger(year) && Number.isInteger(month) && month >= 1 && month <= 12
 
-  if (sp.get('mine')) {
+  if (sp.get('list')) {
     if (!periodOk) return fail('잘못된 요청입니다')
     const { data, error } = await supabaseAdmin.from('fee_entries')
-      .select('id, amount, method, receipt_path, receipt_paths, memo, created_at, member:fee_members(name, coach:fee_coaches(name))')
-      .eq('created_by', g.id).eq('year', year).eq('month', month).order('created_at', { ascending: false }).limit(500)
+      .select('id, amount, method, receipt_path, receipt_paths, memo, created_at, created_by, created_by_name, member:fee_members(name, coach:fee_coaches(name))')
+      .eq('year', year).eq('month', month).order('created_at', { ascending: false }).limit(2000)
     if (error) return fail(error.message, 500)
     type Row = {
       id: string; amount: number; method: string; receipt_path: string | null; receipt_paths: string[] | null; memo: string | null; created_at: string
+      created_by: string | null; created_by_name: string | null
       member: One<{ name: string; coach: One<{ name: string }> }>
     }
     return ok((data as unknown as Row[]).map(r => {
@@ -59,6 +60,7 @@ export async function GET(req: NextRequest) {
       return {
         id: r.id, amount: r.amount, method: r.method, memo: r.memo ?? null, created_at: r.created_at,
         receipt_count: pathsOf(r).length, member_name: m?.name ?? '', coach_name: one(m?.coach)?.name ?? '',
+        created_by_name: r.created_by_name ?? '', is_mine: r.created_by === g.id,
       }
     }), { sensitive: true })
   }
