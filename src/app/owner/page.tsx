@@ -2,6 +2,7 @@ import { redirect } from 'next/navigation'
 import { getSession } from '@/lib/session'
 import Link from 'next/link'
 import LogoutButton from '@/components/LogoutButton'
+import { supabaseAdmin } from '@/lib/supabase-admin'
 
 const MENUS = [
   { emoji: '🗓️', label: '주간 시간표', sub: '수업 넣고 빼기 · 결제 여부 · 빈 시간 찾기', href: '/payment/timetable' },
@@ -15,6 +16,12 @@ const MENUS = [
 export default async function OwnerHome() {
   const session = await getSession()
   if (!session || session.role !== 'owner') redirect('/auth/owner')
+
+  // 경고등: 최근 7일 동안 취소된 결제 입력 건수
+  const since = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString()
+  const { count } = await supabaseAdmin.from('fee_audit').select('id', { count: 'exact', head: true })
+    .eq('action', 'entry_cancel').gte('at', since)
+  const cancels = count ?? 0
 
   return (
     <div style={{ background: '#f9fafb', minHeight: '100vh' }}>
@@ -37,7 +44,12 @@ export default async function OwnerHome() {
             <div style={{ background: 'white', border: '1.5px solid #f3f4f6', borderRadius: '1rem', padding: '1.25rem', display: 'flex', alignItems: 'center', gap: '0.875rem', boxShadow: '0 1px 3px rgba(0,0,0,.05)' }}>
               <div style={{ fontSize: '1.75rem' }}>{m.emoji}</div>
               <div style={{ flex: 1 }}>
-                <div style={{ fontWeight: 700, fontSize: '0.95rem', color: '#111827' }}>{m.label}</div>
+                <div style={{ fontWeight: 700, fontSize: '0.95rem', color: '#111827' }}>
+                  {m.label}
+                  {m.href === '/payment/fees' && cancels > 0 && (
+                    <span style={{ marginLeft: 8, background: '#dc2626', color: 'white', borderRadius: 9999, padding: '1px 8px', fontSize: '0.7rem', fontWeight: 700 }}>⚠ 취소 {cancels}건</span>
+                  )}
+                </div>
                 <div style={{ fontSize: '0.75rem', color: '#9ca3af', marginTop: '2px' }}>{m.sub}</div>
               </div>
               <div style={{ color: '#d1d5db' }}>›</div>

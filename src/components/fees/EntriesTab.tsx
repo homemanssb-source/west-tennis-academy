@@ -65,6 +65,18 @@ export default function EntriesTab({ year, defaultMonth, reload }: { year: numbe
       {!rows && !error && <div className="fee-empty">불러오는 중...</div>}
       {rows && (
         <>
+          {audit.some(a => a.action === 'entry_cancel') && (
+            <div className="fee-error" style={{ fontWeight: 400 }}>
+              <b>⚠ {month}월분 결제 입력 취소 {audit.filter(a => a.action === 'entry_cancel').length}건</b>
+              {audit.filter(a => a.action === 'entry_cancel').map(a => (
+                <div key={a.id} style={{ marginTop: 4 }}>
+                  {new Date(a.at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                  {' · '}{a.coach_name} <b>{a.member_name}</b> {(a.before_value ?? '').replace(' 입력', '')}원 → {a.after_value}
+                  {' · '}취소한 사람: <b>{a.actor_name ?? '-'}</b>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="fee-stats">
             <div className="fee-stat"><b>{rows.length}건</b><span>입력 건수</span></div>
             <div className="fee-stat"><b>{won(total)}</b><span>입력 합계</span></div>
