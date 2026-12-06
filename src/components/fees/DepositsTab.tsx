@@ -82,7 +82,7 @@ export default function DepositsTab({ year, coaches }: { year: number; coaches: 
         <div className="fee-scroll">
           <table className="fee-table">
             <thead>
-              <tr><th style={{ width: 36 }}>No.</th><th className="stick">회원명</th><th>예약금액</th><th>납부일</th><th>희망강사</th><th>차감월</th><th>차감금액</th><th>잔액</th><th>상태</th><th className="no-print" style={{ width: 28 }} /></tr>
+              <tr><th style={{ width: 36 }}>No.</th><th className="stick">회원명</th><th>예약금액</th><th>납부일</th><th>희망강사</th><th>차감월</th><th>차감금액</th><th>잔액</th><th>상태</th><th>메모</th><th>입력자</th><th className="no-print" style={{ width: 28 }} /></tr>
             </thead>
             <tbody>
               {rows.map((d, i) => {
@@ -125,11 +125,13 @@ export default function DepositsTab({ year, coaches }: { year: number; coaches: 
                     </td>
                     <td>{won(d.amount - (d.deducted_amount ?? 0))}</td>
                     <td className="c" style={{ color: st.color, fontWeight: 700 }}>{st.label}</td>
+                    <td className="l" style={{ whiteSpace: 'normal', minWidth: '8rem', maxWidth: '16rem' }}>{d.memo ?? ''}</td>
+                    <td className="c">{d.created_by_name ?? ''}</td>
                     <td className="no-print c"><button className="fee-del" title="삭제" onClick={() => remove(d)}>×</button></td>
                   </tr>
                 )
               })}
-              {rows.length === 0 && <tr><td colSpan={10} className="c" style={{ padding: '2rem', color: '#9ca3af' }}>예약금 기록이 없습니다.</td></tr>}
+              {rows.length === 0 && <tr><td colSpan={12} className="c" style={{ padding: '2rem', color: '#9ca3af' }}>예약금 기록이 없습니다.</td></tr>}
             </tbody>
           </table>
         </div>

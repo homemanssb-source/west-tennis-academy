@@ -6,6 +6,7 @@ import LogoutButton from '@/components/LogoutButton'
 const MENUS = [
   { emoji: '🗓️', label: '주간 시간표', sub: '수업 넣고 빼기 · 결제 여부 · 빈 시간 찾기', href: '/payment/timetable' },
   { emoji: '🧾', label: '결제 입력', sub: '선생님·회원 검색 → 금액 입력 · 영수증 첨부', href: '/payment/entry' },
+  { emoji: '🏖️', label: '예약금 입력', sub: '방학 예약금 넣기 · 목록 확인', href: '/payment/deposits' },
   { emoji: '💰', label: '강사료 장부', sub: '회원결제 표 · 입력내역 · 송금액 · 학원수익', href: '/payment/fees' },
   { emoji: '🔑', label: 'PIN 변경', sub: '내 로그인 PIN 바꾸기', href: '/owner/pin-change' },
   { emoji: '⚙️', label: '설정', sub: '결제담당 계정 · PIN 초기화', href: '/owner/settings' },

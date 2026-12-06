@@ -4,10 +4,13 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { normName } from '@/lib/feeNames'
 import { cacheGet, cacheSet } from '@/lib/screenCache'
+import ReceiptViewer from './ReceiptViewer'
 
 interface Coach { id: string; name: string }
 interface Member { id: string; coach_id: string; name: string }
-interface Entry { id: string; amount: number; method: 'card' | 'cash'; has_receipt: boolean; memo: string | null; created_by_name: string | null; created_at: string; can_delete: boolean }
+interface Entry { id: string; amount: number; method: 'card' | 'cash'; has_receipt: boolean; receipt_count: number; memo: string | null; created_by_name: string | null; created_at: string; can_delete: boolean }
+interface Mine { id: string; amount: number; method: 'card' | 'cash'; memo: string | null; created_at: string; receipt_count: number; member_name: string; coach_name: string }
+const MAX_RECEIPTS = 5
 interface MemberMonth { amount: number; mark: string | null; entries: Entry[] }
 
 const won = (n: number) => n.toLocaleString('ko-KR')
@@ -52,8 +55,12 @@ export default function EntryApp({ home }: { home: string }) {
   const [amount, setAmount] = useState('')
   const [cash, setCash] = useState(false)
   const [memo, setMemo] = useState('')
-  const [file, setFile] = useState<File | null>(null)
-  const [preview, setPreview] = useState('')
+  const [files, setFiles] = useState<File[]>([])
+  const [previews, setPreviews] = useState<string[]>([])
+  const [viewing, setViewing] = useState<{ id: string; title: string } | null>(null)
+  const [showMine, setShowMine] = useState(false)
+  const [mine, setMine] = useState<Mine[] | null>(null)
+  const [mineTick, setMineTick] = useState(0)
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
 
@@ -73,12 +80,29 @@ export default function EntryApp({ home }: { home: string }) {
     return () => { alive = false }
   }, [memberId, year, month, infoTick])
 
-  const pickFile = (f: File | null) => {
-    if (preview) URL.revokeObjectURL(preview)
-    setFile(f)
-    setPreview(f ? URL.createObjectURL(f) : '')
+  const clearFiles = () => { previews.forEach(u => URL.revokeObjectURL(u)); setFiles([]); setPreviews([]) }
+  const addFiles = (list: FileList | null) => {
+    const picked = Array.from(list ?? []).filter(f => f.type.startsWith('image/')).slice(0, MAX_RECEIPTS - files.length)
+    if (picked.length === 0) return
+    setFiles(prev => [...prev, ...picked])
+    setPreviews(prev => [...prev, ...picked.map(f => URL.createObjectURL(f))])
   }
-  const resetForm = () => { setAmount(''); setCash(false); setMemo(''); pickFile(null) }
+  const removeFile = (i: number) => {
+    URL.revokeObjectURL(previews[i])
+    setFiles(prev => prev.filter((_, k) => k !== i))
+    setPreviews(prev => prev.filter((_, k) => k !== i))
+  }
+
+  // 내가 이 달에 입력한 내역 (메모·영수증 확인용)
+  useEffect(() => {
+    if (!showMine) return
+    let alive = true
+    fetch(`/api/fees/entry?mine=1&year=${year}&month=${month}`).then(json)
+      .then(d => { if (alive) setMine(d) })
+      .catch(e => { if (alive) setError(e.message) })
+    return () => { alive = false }
+  }, [showMine, year, month, mineTick])
+  const resetForm = () => { setAmount(''); setCash(false); setMemo(''); clearFiles() }
   const pickMember = (m: Member | null) => { setMember(m); setInfo(null); setNotice(''); resetForm() }
   const pickCoach = (id: string) => { setCoachId(id); setMemberQ(''); pickMember(null) }
   const moveMonth = (delta: number) => {
@@ -110,7 +134,7 @@ export default function EntryApp({ home }: { home: string }) {
 
   const value = Number(amount.replace(/[,\s원]/g, ''))
   const amountOk = /^\d+$/.test(amount.replace(/[,\s원]/g, '')) && value > 0
-  const canSave = !!member && amountOk && (cash || !!file) && !saving
+  const canSave = !!member && amountOk && (cash || files.length > 0) && !saving
 
   const save = async () => {
     if (!member || !canSave) return
@@ -120,11 +144,12 @@ export default function EntryApp({ home }: { home: string }) {
       fd.set('member_id', member.id); fd.set('year', String(year)); fd.set('month', String(month))
       fd.set('amount', String(value)); fd.set('method', cash ? 'cash' : 'card')
       if (memo.trim()) fd.set('memo', memo.trim())
-      if (file) fd.set('receipt', await shrink(file), 'receipt.jpg')
+      for (const f of files) fd.append('receipt', await shrink(f), 'receipt.jpg')
       await fetch('/api/fees/entry', { method: 'POST', body: fd }).then(json)
       setNotice(`${member.name} ${month}월 ${won(value)}원 입력 완료${cash ? ' (현금)' : ''}`)
       resetForm()
       setInfoTick(t => t + 1)
+      setMineTick(t => t + 1)
     } catch (e) { alert((e as Error).message) }
     setSaving(false)
   }
@@ -135,6 +160,7 @@ export default function EntryApp({ home }: { home: string }) {
       await fetch('/api/fees/entry?id=' + e.id, { method: 'DELETE' }).then(json)
       setNotice('입력을 취소했습니다')
       setInfoTick(t => t + 1)
+      setMineTick(t => t + 1)
     } catch (err) { alert((err as Error).message) }
   }
 
@@ -192,8 +218,11 @@ export default function EntryApp({ home }: { home: string }) {
                   <div key={e.id} className="en-entry">
                     <span>{new Date(e.created_at).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })}</span>
                     <b>{won(e.amount)}원</b>
-                    <span className={'en-tag ' + e.method}>{e.method === 'cash' ? '현금' : '영수증'}</span>
-                    {e.memo && <span className="en-memo">{e.memo}</span>}
+                    <span className={'en-tag ' + e.method}>{e.method === 'cash' ? '현금' : '카드·이체'}</span>
+                    {e.receipt_count > 0 && (
+                      <button className="en-view" onClick={() => setViewing({ id: e.id, title: `${member.name} · ${won(e.amount)}원` })}>영수증 {e.receipt_count}장 보기</button>
+                    )}
+                    {e.memo && <span className="en-memo">📝 {e.memo}</span>}
                     {e.can_delete && <button className="en-x" onClick={() => cancel(e)}>취소</button>}
                   </div>
                 ))}
@@ -207,18 +236,31 @@ export default function EntryApp({ home }: { home: string }) {
             {amountOk && <div className="en-muted" style={{ marginTop: 4 }}>{won(value)}원</div>}
 
             <label className="en-check">
-              <input type="checkbox" checked={cash} onChange={e => { setCash(e.target.checked); if (e.target.checked) pickFile(null) }} />
+              <input type="checkbox" checked={cash} onChange={e => { setCash(e.target.checked); if (e.target.checked) clearFiles() }} />
               현금 결제 (영수증 없음)
             </label>
 
             {!cash && (
               <>
-                <label className="en-label">영수증 사진 <span style={{ color: '#b91c1c' }}>필수</span></label>
-                <label className="en-file">
-                  <input type="file" accept="image/*" style={{ display: 'none' }} onChange={e => pickFile(e.target.files?.[0] ?? null)} />
-                  {file ? '사진 다시 선택' : '📷 영수증 사진 첨부'}
-                </label>
-                {preview && <img src={preview} alt="영수증 미리보기" className="en-preview" />}
+                <label className="en-label">영수증 사진 <span style={{ color: '#b91c1c' }}>필수</span> <span className="en-muted">(최대 {MAX_RECEIPTS}장)</span></label>
+                {previews.length > 0 && (
+                  <div className="en-thumbs">
+                    {previews.map((u, i) => (
+                      <div key={u} className="en-thumb">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={u} alt={`영수증 ${i + 1}`} />
+                        <button onClick={() => removeFile(i)} aria-label={`영수증 ${i + 1} 빼기`}>×</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {files.length < MAX_RECEIPTS && (
+                  <label className="en-file">
+                    <input type="file" accept="image/*" multiple style={{ display: 'none' }}
+                      onChange={e => { addFiles(e.target.files); e.target.value = '' }} />
+                    {files.length === 0 ? '📷 영수증 사진 첨부' : `+ 영수증 더 붙이기 (${files.length}장 첨부됨)`}
+                  </label>
+                )}
               </>
             )}
 
@@ -227,12 +269,39 @@ export default function EntryApp({ home }: { home: string }) {
               value={memo} onChange={e => setMemo(e.target.value)} style={{ resize: 'vertical', fontFamily: 'inherit' }} />
 
             <button className="en-save" disabled={!canSave} onClick={save}>
-              {saving ? '저장 중...' : !amountOk ? '금액을 입력하세요' : !cash && !file ? '영수증을 첨부하세요' : '입력하기'}
+              {saving ? '저장 중...' : !amountOk ? '금액을 입력하세요' : !cash && files.length === 0 ? '영수증을 첨부하세요' : '입력하기'}
             </button>
           </section>
         )}
 
         {notice && <div className="en-notice">✓ {notice}</div>}
+
+        <section className="en-card">
+          <h2>내가 입력한 내역 <span className="en-muted">({month}월분)</span></h2>
+          {!showMine ? (
+            <button className="en-link" style={{ padding: 0 }} onClick={() => setShowMine(true)}>메모·영수증 확인하기</button>
+          ) : !mine ? (
+            <div className="en-muted">불러오는 중...</div>
+          ) : mine.length === 0 ? (
+            <div className="en-muted">이 달에 입력한 내역이 없습니다.</div>
+          ) : mine.map(r => (
+            <div key={r.id} className="en-mine">
+              <div className="en-entry" style={{ paddingTop: 0 }}>
+                <b>{r.member_name}</b>
+                <span className="en-muted">{r.coach_name}</span>
+                <b>{won(r.amount)}원</b>
+                <span className={'en-tag ' + r.method}>{r.method === 'cash' ? '현금' : '카드·이체'}</span>
+                {r.receipt_count > 0 && (
+                  <button className="en-view" onClick={() => setViewing({ id: r.id, title: `${r.member_name} · ${won(r.amount)}원` })}>영수증 {r.receipt_count}장 보기</button>
+                )}
+              </div>
+              <div className="en-muted">{new Date(r.created_at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</div>
+              {r.memo && <div className="en-memo">📝 {r.memo}</div>}
+            </div>
+          ))}
+        </section>
+
+        {viewing && <ReceiptViewer entryId={viewing.id} title={viewing.title} onClose={() => setViewing(null)} />}
       </div>
     </div>
   )
@@ -259,10 +328,17 @@ const CSS = `
 .en-row.on { background: #dcfce7; border-color: #16A34A; color: #166534; }
 .en-link { border: 0; background: none; color: #15803d; font-weight: 700; font-size: 0.85rem; cursor: pointer; padding: 0.625rem 0 0; }
 .en-current { background: #fffbeb; border: 1.5px solid #fde68a; border-radius: 0.75rem; padding: 0.625rem 0.75rem; font-size: 0.875rem; margin-bottom: 0.75rem; }
-.en-entry { display: flex; align-items: center; gap: 0.5rem; padding-top: 6px; font-size: 0.82rem; }
+.en-entry { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding-top: 6px; font-size: 0.82rem; }
 .en-tag { font-size: 0.7rem; font-weight: 700; padding: 1px 8px; border-radius: 9999px; background: #dbeafe; color: #1e40af; }
 .en-tag.cash { background: #fef3c7; color: #92400e; }
-.en-memo { color: #6b7280; font-size: 0.78rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.en-memo { color: #4b5563; font-size: 0.8rem; white-space: pre-wrap; word-break: break-word; flex-basis: 100%; }
+.en-view { border: 1px solid #bfdbfe; background: #eff6ff; color: #1e40af; border-radius: 0.5rem; font-size: 0.75rem; font-weight: 700; padding: 2px 8px; cursor: pointer; }
+.en-mine { padding: 0.625rem 0; border-bottom: 1px solid #f3f4f6; }
+.en-mine:last-child { border-bottom: 0; }
+.en-thumbs { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.5rem; }
+.en-thumb { position: relative; width: 88px; height: 88px; border-radius: 0.625rem; overflow: hidden; border: 1px solid #e5e7eb; }
+.en-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.en-thumb button { position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; border: 0; border-radius: 50%; background: rgba(0,0,0,.6); color: white; font-size: 0.9rem; line-height: 1; cursor: pointer; }
 .en-x { margin-left: auto; border: 1px solid #fecaca; background: white; color: #b91c1c; border-radius: 0.5rem; font-size: 0.75rem; padding: 2px 8px; cursor: pointer; }
 .en-label { display: block; font-size: 0.78rem; font-weight: 700; color: #6b7280; margin: 0.875rem 0 0.375rem; }
 .en-check { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.875rem; font-size: 0.9rem; font-weight: 600; cursor: pointer; }

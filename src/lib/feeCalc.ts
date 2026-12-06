@@ -22,6 +22,7 @@ export interface FeeDeposit {
   id: string; year: number; member_name: string; amount: number
   paid_on: string | null; coach_name: string | null
   deduct_month: number | null; deducted_amount: number | null
+  memo?: string | null; created_by_name?: string | null
 }
 
 export const DEFAULT_TERMS = { coach_pct: 50, extra_amount: 0, group_hours: 0, group_rate: 50000 }

@@ -7,18 +7,63 @@ import { logAudit, memberLabel } from '@/lib/feeAudit'
 
 const BUCKET = 'fee-receipts'
 const MAX_FILE = 4 * 1024 * 1024
+const MAX_TOTAL = 4 * 1024 * 1024   // 요청 한 번에 보낼 수 있는 크기 제한(약 4.5MB) 안쪽
+const MAX_RECEIPTS = 5
+
+type One<T> = T | T[] | null | undefined
+const one = <T,>(v: One<T>): T | null => (Array.isArray(v) ? v[0] ?? null : v ?? null)
+
+/** 영수증 경로 목록. 예전 기록은 receipt_path 한 장만 있다. */
+function pathsOf(e: { receipt_paths?: string[] | null; receipt_path?: string | null }): string[] {
+  if (e.receipt_paths && e.receipt_paths.length) return e.receipt_paths
+  return e.receipt_path ? [e.receipt_path] : []
+}
 
 /**
- * 결제 입력 화면용 조회.
+ * 결제 입력 화면용 조회 (대표, 결제담당).
  *   (인자 없음)                  → 강사 목록 + 회원명 목록 (금액 없음)
- *   ?member_id=&year=&month=     → 그 회원의 해당 월 입력 금액과 입력 기록
+ *   ?member_id=&year=&month=     → 그 회원의 해당 월 입력 금액과 입력 기록(메모·영수증 장수)
+ *   ?mine=1&year=&month=         → 내가 입력한 그 달 기록
+ *   ?receipts=<입력 id>          → 그 입력의 영수증 사진 주소들(5분간 유효)
  */
 export async function GET(req: NextRequest) {
   const g = await requireRole('owner', 'payment')
   if (g instanceof NextResponse) return g
   const sp = req.nextUrl.searchParams
-  const memberId = sp.get('member_id')
 
+  const receiptsOf = sp.get('receipts')
+  if (receiptsOf) {
+    const { data: e } = await supabaseAdmin.from('fee_entries').select('receipt_path, receipt_paths').eq('id', receiptsOf).maybeSingle()
+    const paths = e ? pathsOf(e) : []
+    if (paths.length === 0) return fail('영수증이 없습니다', 404)
+    const { data, error } = await supabaseAdmin.storage.from(BUCKET).createSignedUrls(paths, 300)
+    if (error || !data) return fail(error?.message ?? '영수증을 열 수 없습니다', 500)
+    return ok({ urls: data.map(d => d.signedUrl).filter(Boolean) }, { sensitive: true })
+  }
+
+  const year = Number(sp.get('year')), month = Number(sp.get('month'))
+  const periodOk = Number.isInteger(year) && Number.isInteger(month) && month >= 1 && month <= 12
+
+  if (sp.get('mine')) {
+    if (!periodOk) return fail('잘못된 요청입니다')
+    const { data, error } = await supabaseAdmin.from('fee_entries')
+      .select('id, amount, method, receipt_path, receipt_paths, memo, created_at, member:fee_members(name, coach:fee_coaches(name))')
+      .eq('created_by', g.id).eq('year', year).eq('month', month).order('created_at', { ascending: false }).limit(500)
+    if (error) return fail(error.message, 500)
+    type Row = {
+      id: string; amount: number; method: string; receipt_path: string | null; receipt_paths: string[] | null; memo: string | null; created_at: string
+      member: One<{ name: string; coach: One<{ name: string }> }>
+    }
+    return ok((data as unknown as Row[]).map(r => {
+      const m = one(r.member)
+      return {
+        id: r.id, amount: r.amount, method: r.method, memo: r.memo ?? null, created_at: r.created_at,
+        receipt_count: pathsOf(r).length, member_name: m?.name ?? '', coach_name: one(m?.coach)?.name ?? '',
+      }
+    }), { sensitive: true })
+  }
+
+  const memberId = sp.get('member_id')
   if (!memberId) {
     const coaches = await supabaseAdmin.from('fee_coaches').select('id, name').eq('is_active', true).order('sort_order')
     if (coaches.error) return fail(coaches.error.message, 500)
@@ -29,11 +74,10 @@ export async function GET(req: NextRequest) {
     return ok({ coaches: coaches.data, members: members.data }, { sensitive: true })
   }
 
-  const year = Number(sp.get('year')), month = Number(sp.get('month'))
-  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) return fail('잘못된 요청입니다')
+  if (!periodOk) return fail('잘못된 요청입니다')
   const [cell, entries] = await Promise.all([
     supabaseAdmin.from('fee_payments').select('amount, mark').eq('member_id', memberId).eq('year', year).eq('month', month).maybeSingle(),
-    supabaseAdmin.from('fee_entries').select('id, amount, method, receipt_path, memo, created_by, created_by_name, created_at')
+    supabaseAdmin.from('fee_entries').select('id, amount, method, receipt_path, receipt_paths, memo, created_by, created_by_name, created_at')
       .eq('member_id', memberId).eq('year', year).eq('month', month).order('created_at', { ascending: false }),
   ])
   const err = cell.error ?? entries.error
@@ -42,14 +86,15 @@ export async function GET(req: NextRequest) {
     amount: cell.data?.amount ?? 0,
     mark: cell.data?.mark ?? null,
     entries: (entries.data ?? []).map(e => ({
-      id: e.id, amount: e.amount, method: e.method, has_receipt: !!e.receipt_path, memo: e.memo ?? null,
+      id: e.id, amount: e.amount, method: e.method, memo: e.memo ?? null,
+      receipt_count: pathsOf(e).length, has_receipt: pathsOf(e).length > 0,
       created_by_name: e.created_by_name, created_at: e.created_at,
       can_delete: g.role === 'owner' || e.created_by === g.id,
     })),
   }, { sensitive: true })
 }
 
-/** 결제 1건 입력: 장부의 해당 월 금액에 더하고, 영수증과 함께 기록을 남긴다. 현금이 아니면 영수증 사진 필수. */
+/** 결제 1건 입력: 장부의 해당 월 금액에 더하고, 영수증(여러 장 가능)·메모와 함께 기록을 남긴다. 현금이 아니면 영수증 필수. */
 export async function POST(req: NextRequest) {
   const g = await requireRole('owner', 'payment')
   if (g instanceof NextResponse) return g
@@ -59,40 +104,42 @@ export async function POST(req: NextRequest) {
   const memberId = String(form.get('member_id') ?? '')
   const year = Number(form.get('year')), month = Number(form.get('month')), amount = Number(form.get('amount'))
   const method = String(form.get('method') ?? '')
-  const file = form.get('receipt')
+  const files = form.getAll('receipt').filter((f): f is File => f instanceof File && f.size > 0)
   const memo = String(form.get('memo') ?? '').trim().slice(0, 200) || null
 
   if (!memberId || !Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) return fail('잘못된 요청입니다')
   if (!Number.isInteger(amount) || amount <= 0 || amount > 100_000_000) return fail('금액을 올바르게 입력하세요')
   if (method !== 'card' && method !== 'cash') return fail('결제 방법이 올바르지 않습니다')
-  const hasFile = file instanceof File && file.size > 0
-  if (method !== 'cash' && !hasFile) return fail('영수증 사진을 첨부하세요. 현금 결제만 영수증 없이 입력할 수 있습니다.')
+  if (method !== 'cash' && files.length === 0) return fail('영수증 사진을 첨부하세요. 현금 결제만 영수증 없이 입력할 수 있습니다.')
+  if (files.length > MAX_RECEIPTS) return fail(`영수증은 ${MAX_RECEIPTS}장까지 첨부할 수 있습니다`)
+  if (files.some(f => !f.type.startsWith('image/'))) return fail('영수증은 사진 파일만 올릴 수 있습니다')
+  if (files.some(f => f.size > MAX_FILE) || files.reduce((a, f) => a + f.size, 0) > MAX_TOTAL) return fail('사진 용량이 너무 큽니다')
 
   const { data: member } = await supabaseAdmin.from('fee_members').select('id').eq('id', memberId).maybeSingle()
   if (!member) return fail('회원을 찾을 수 없습니다', 404)
 
-  let receiptPath: string | null = null
-  if (hasFile) {
-    const f = file as File
-    if (!f.type.startsWith('image/')) return fail('영수증은 사진 파일만 올릴 수 있습니다')
-    if (f.size > MAX_FILE) return fail('사진 용량이 너무 큽니다')
-    receiptPath = `${year}/${String(month).padStart(2, '0')}/${randomUUID()}.jpg`
+  const paths: string[] = []
+  const cleanup = async () => { if (paths.length) await supabaseAdmin.storage.from(BUCKET).remove(paths) }
+  for (const f of files) {
+    const path = `${year}/${String(month).padStart(2, '0')}/${randomUUID()}.jpg`
     const body = Buffer.from(await f.arrayBuffer())
-    let up = await supabaseAdmin.storage.from(BUCKET).upload(receiptPath, body, { contentType: f.type })
+    let up = await supabaseAdmin.storage.from(BUCKET).upload(path, body, { contentType: f.type })
     if (up.error && /bucket/i.test(up.error.message)) {
       await supabaseAdmin.storage.createBucket(BUCKET, { public: false })
-      up = await supabaseAdmin.storage.from(BUCKET).upload(receiptPath, body, { contentType: f.type })
+      up = await supabaseAdmin.storage.from(BUCKET).upload(path, body, { contentType: f.type })
     }
-    if (up.error) return fail('영수증 저장 실패: ' + up.error.message, 500)
+    if (up.error) { await cleanup(); return fail('영수증 저장 실패: ' + up.error.message, 500) }
+    paths.push(path)
   }
 
   const { data: entry, error } = await supabaseAdmin.from('fee_entries')
-    .insert({ member_id: memberId, year, month, amount, method, receipt_path: receiptPath, memo, created_by: g.id, created_by_name: g.name })
+    .insert({
+      member_id: memberId, year, month, amount, method, memo,
+      receipt_path: paths[0] ?? null, receipt_paths: paths.length ? paths : null,
+      created_by: g.id, created_by_name: g.name,
+    })
     .select('id').single()
-  if (error) {
-    if (receiptPath) await supabaseAdmin.storage.from(BUCKET).remove([receiptPath])
-    return fail(error.message, 500)
-  }
+  if (error) { await cleanup(); return fail(error.message, 500) }
 
   // 장부 칸에 반영 (기존 금액 + 이번 금액). '중단' 같은 표시는 지운다.
   const { data: cell } = await supabaseAdmin.from('fee_payments').select('amount')
@@ -104,7 +151,7 @@ export async function POST(req: NextRequest) {
   )
   if (up2.error) {
     await supabaseAdmin.from('fee_entries').delete().eq('id', entry.id)
-    if (receiptPath) await supabaseAdmin.storage.from(BUCKET).remove([receiptPath])
+    await cleanup()
     return fail(up2.error.message, 500)
   }
   return ok({ ok: true, id: entry.id, total })
@@ -118,7 +165,7 @@ export async function DELETE(req: NextRequest) {
   if (!id) return fail('잘못된 요청입니다')
 
   const { data: e } = await supabaseAdmin.from('fee_entries')
-    .select('id, member_id, year, month, amount, receipt_path, created_by').eq('id', id).maybeSingle()
+    .select('id, member_id, year, month, amount, receipt_path, receipt_paths, created_by').eq('id', id).maybeSingle()
   if (!e) return fail('입력 기록을 찾을 수 없습니다', 404)
   if (g.role !== 'owner' && e.created_by !== g.id) return fail('본인이 입력한 것만 취소할 수 있습니다', 403)
 
@@ -134,7 +181,8 @@ export async function DELETE(req: NextRequest) {
         .eq('member_id', e.member_id).eq('year', e.year).eq('month', e.month)
   const r = await q
   if (r.error) return fail(r.error.message, 500)
-  if (e.receipt_path) await supabaseAdmin.storage.from(BUCKET).remove([e.receipt_path])
+  const paths = pathsOf(e)
+  if (paths.length) await supabaseAdmin.storage.from(BUCKET).remove(paths)
   await logAudit(g, { action: 'entry_cancel', member_id: e.member_id, ...(await memberLabel(e.member_id)), year: e.year, month: e.month,
     before: e.amount.toLocaleString('ko-KR') + ' 입력', after: '취소 (남은 금액 ' + total.toLocaleString('ko-KR') + ')' })
   return ok({ ok: true, total })

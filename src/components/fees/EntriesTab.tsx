@@ -3,9 +3,10 @@
 import { useEffect, useState } from 'react'
 import { MONTHS, won } from '@/lib/feeCalc'
 import { api } from './FeeApp'
+import ReceiptViewer from './ReceiptViewer'
 
 interface Row {
-  id: string; amount: number; method: 'card' | 'cash'; has_receipt: boolean; memo: string | null
+  id: string; amount: number; method: 'card' | 'cash'; has_receipt: boolean; receipt_count: number; memo: string | null
   created_by_name: string | null; created_at: string; member_name: string; coach_name: string
 }
 
@@ -33,14 +34,7 @@ export default function EntriesTab({ year, defaultMonth, reload }: { year: numbe
     return () => { alive = false }
   }, [year, month, tick])
 
-  const openReceipt = async (id: string) => {
-    // 팝업 차단을 피하려고 창을 먼저 열고 주소를 나중에 넣는다
-    const win = window.open('', '_blank')
-    try {
-      const d = await api('/api/fees/entries?receipt=' + id, 'GET')
-      if (win) win.location.href = d.url
-    } catch (e) { win?.close(); alert((e as Error).message) }
-  }
+  const [viewing, setViewing] = useState<Row | null>(null)
 
   const cancel = async (r: Row) => {
     if (!confirm(`${r.member_name} ${won(r.amount)}원 입력을 취소할까요?\n장부 금액에서 빠지고 영수증도 삭제됩니다.`)) return
@@ -56,6 +50,7 @@ export default function EntriesTab({ year, defaultMonth, reload }: { year: numbe
 
   return (
     <div>
+      {viewing && <ReceiptViewer entryId={viewing.id} title={`${viewing.member_name} · ${won(viewing.amount)}원`} onClose={() => setViewing(null)} />}
       <div className="fee-bar">
         <select className="fee-select" value={month} onChange={e => { setRows(null); setMonth(Number(e.target.value)) }}>
           {MONTHS.map(m => <option key={m} value={m}>{m}월분</option>)}
@@ -83,7 +78,7 @@ export default function EntriesTab({ year, defaultMonth, reload }: { year: numbe
                       <td className="stick">{r.member_name}</td>
                       <td style={{ fontWeight: 700 }}>{won(r.amount)}</td>
                       <td className="c" style={{ color: r.method === 'cash' ? '#92400e' : '#1e40af', fontWeight: 700 }}>{r.method === 'cash' ? '현금' : '카드·이체'}</td>
-                      <td className="c">{r.has_receipt ? <button className="fee-btn" onClick={() => openReceipt(r.id)}>보기</button> : <span className="fee-zero">없음</span>}</td>
+                      <td className="c">{r.has_receipt ? <button className="fee-btn" onClick={() => setViewing(r)}>{r.receipt_count > 1 ? `보기 (${r.receipt_count}장)` : '보기'}</button> : <span className="fee-zero">없음</span>}</td>
                       <td className="l" style={{ whiteSpace: 'normal', minWidth: '8rem', maxWidth: '18rem' }}>{r.memo ?? ''}</td>
                       <td className="c">{r.created_by_name ?? ''}</td>
                       <td className="no-print c"><button className="fee-del" title="입력 취소" onClick={() => cancel(r)}>×</button></td>

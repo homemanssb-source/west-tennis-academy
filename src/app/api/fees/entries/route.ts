@@ -42,19 +42,19 @@ export async function GET(req: NextRequest) {
   const year = Number(sp.get('year')), month = Number(sp.get('month'))
   if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) return fail('잘못된 요청입니다')
   const { data, error } = await supabaseAdmin.from('fee_entries')
-    .select('id, amount, method, receipt_path, memo, created_by_name, created_at, member:fee_members(name, coach:fee_coaches(name))')
+    .select('id, amount, method, receipt_path, receipt_paths, memo, created_by_name, created_at, member:fee_members(name, coach:fee_coaches(name))')
     .eq('year', year).eq('month', month).order('created_at', { ascending: false }).limit(2000)
   if (error) return fail(error.message, 500)
 
   type Row = {
-    id: string; amount: number; method: string; receipt_path: string | null; memo: string | null; created_by_name: string | null; created_at: string
+    id: string; amount: number; method: string; receipt_path: string | null; receipt_paths: string[] | null; memo: string | null; created_by_name: string | null; created_at: string
     member: { name: string; coach: { name: string } | { name: string }[] | null } | { name: string; coach: { name: string } | { name: string }[] | null }[] | null
   }
   const one = <T,>(v: T | T[] | null | undefined): T | null => (Array.isArray(v) ? v[0] ?? null : v ?? null)
   return ok((data as unknown as Row[]).map(r => {
     const m = one(r.member)
     return {
-      id: r.id, amount: r.amount, method: r.method, has_receipt: !!r.receipt_path, memo: r.memo ?? null,
+      id: r.id, amount: r.amount, method: r.method, has_receipt: !!r.receipt_path, receipt_count: r.receipt_paths?.length || (r.receipt_path ? 1 : 0), memo: r.memo ?? null,
       created_by_name: r.created_by_name, created_at: r.created_at,
       member_name: m?.name ?? '', coach_name: one(m?.coach)?.name ?? '',
     }
