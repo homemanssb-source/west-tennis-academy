@@ -9,7 +9,7 @@ import ReceiptViewer from './ReceiptViewer'
 interface Coach { id: string; name: string }
 interface Member { id: string; coach_id: string; name: string }
 interface Entry { id: string; amount: number; method: 'card' | 'cash'; has_receipt: boolean; receipt_count: number; memo: string | null; created_by_name: string | null; created_at: string; can_delete: boolean }
-interface Mine { id: string; amount: number; method: 'card' | 'cash'; memo: string | null; created_at: string; receipt_count: number; member_name: string; coach_name: string; created_by_name: string; is_mine: boolean }
+interface Mine { id: string; amount: number; method: 'card' | 'cash'; memo: string | null; created_at: string; receipt_count: number; member_name: string; coach_name: string; created_by_name: string; is_mine: boolean; can_delete: boolean }
 const MAX_RECEIPTS = 5
 interface MemberMonth { amount: number; mark: string | null; entries: Entry[] }
 
@@ -154,7 +154,7 @@ export default function EntryApp({ home }: { home: string }) {
     setSaving(false)
   }
 
-  const cancel = async (e: Entry) => {
+  const cancel = async (e: { id: string; amount: number }) => {
     if (!confirm(`${won(e.amount)}원 입력을 취소할까요? 장부 금액에서 빠지고 영수증도 삭제됩니다.`)) return
     try {
       await fetch('/api/fees/entry?id=' + e.id, { method: 'DELETE' }).then(json)
@@ -294,6 +294,7 @@ export default function EntryApp({ home }: { home: string }) {
                 {r.receipt_count > 0 && (
                   <button className="en-view" onClick={() => setViewing({ id: r.id, title: `${r.member_name} · ${won(r.amount)}원` })}>영수증 {r.receipt_count}장 보기</button>
                 )}
+                {r.can_delete && <button className="en-x" onClick={() => cancel(r)}>취소</button>}
               </div>
               <div className="en-muted">{new Date(r.created_at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} · 입력: {r.created_by_name || '-'}{r.is_mine ? ' (나)' : ''}</div>
               {r.memo && <div className="en-memo">📝 {r.memo}</div>}

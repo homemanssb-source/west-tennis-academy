@@ -61,6 +61,7 @@ export async function GET(req: NextRequest) {
         id: r.id, amount: r.amount, method: r.method, memo: r.memo ?? null, created_at: r.created_at,
         receipt_count: pathsOf(r).length, member_name: m?.name ?? '', coach_name: one(m?.coach)?.name ?? '',
         created_by_name: r.created_by_name ?? '', is_mine: r.created_by === g.id,
+        can_delete: g.role === 'owner' || r.created_by === g.id,
       }
     }), { sensitive: true })
   }
