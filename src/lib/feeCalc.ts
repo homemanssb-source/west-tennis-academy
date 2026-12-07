@@ -29,6 +29,10 @@ export const DEFAULT_TERMS = { coach_pct: 50, extra_amount: 0, group_hours: 0, g
 export const MARK_LABEL: Record<Mark, string> = { stopped: '중단', none: '-', group: '그룹' }
 export const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
 
+/** 결제 입력 방식. 카드만 영수증 사진이 필수다. */
+export type PayMethod = 'card' | 'cash' | 'transfer'
+export const METHOD_LABEL: Record<string, string> = { card: '카드', cash: '현금', transfer: '계좌' }
+
 const DEN = 100000
 
 export interface Settlement {

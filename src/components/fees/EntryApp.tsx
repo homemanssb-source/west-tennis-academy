@@ -3,13 +3,14 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { normName } from '@/lib/feeNames'
+import { METHOD_LABEL, PayMethod } from '@/lib/feeCalc'
 import { cacheGet, cacheSet } from '@/lib/screenCache'
 import ReceiptViewer from './ReceiptViewer'
 
 interface Coach { id: string; name: string }
 interface Member { id: string; coach_id: string; name: string }
-interface Entry { id: string; amount: number; method: 'card' | 'cash'; has_receipt: boolean; receipt_count: number; memo: string | null; created_by_name: string | null; created_at: string; can_delete: boolean }
-interface Mine { id: string; amount: number; method: 'card' | 'cash'; memo: string | null; created_at: string; receipt_count: number; member_name: string; coach_name: string; created_by_name: string; is_mine: boolean; can_delete: boolean }
+interface Entry { id: string; amount: number; method: PayMethod; has_receipt: boolean; receipt_count: number; memo: string | null; created_by_name: string | null; created_at: string; can_delete: boolean }
+interface Mine { id: string; amount: number; method: PayMethod; memo: string | null; created_at: string; receipt_count: number; member_name: string; coach_name: string; created_by_name: string; is_mine: boolean; can_delete: boolean }
 const MAX_RECEIPTS = 5
 interface MemberMonth { amount: number; mark: string | null; entries: Entry[] }
 
@@ -53,7 +54,8 @@ export default function EntryApp({ home }: { home: string }) {
   const [infoTick, setInfoTick] = useState(0)
 
   const [amount, setAmount] = useState('')
-  const [cash, setCash] = useState(false)
+  const [method, setMethod] = useState<PayMethod>('card')
+  const needReceipt = method === 'card'
   const [memo, setMemo] = useState('')
   const [files, setFiles] = useState<File[]>([])
   const [previews, setPreviews] = useState<string[]>([])
@@ -113,7 +115,7 @@ export default function EntryApp({ home }: { home: string }) {
       .catch(e => { if (alive) setError(e.message) })
     return () => { alive = false }
   }, [showMine, year, month, mineTick])
-  const resetForm = () => { setAmount(''); setCash(false); setMemo(''); clearFiles() }
+  const resetForm = () => { setAmount(''); setMethod('card'); setMemo(''); clearFiles() }
   const pickMember = (m: Member | null) => { setMember(m); setInfo(null); setNotice(''); resetForm() }
   const pickCoach = (id: string) => { setCoachId(id); setMemberQ(''); pickMember(null) }
   const moveMonth = (delta: number) => {
@@ -145,7 +147,7 @@ export default function EntryApp({ home }: { home: string }) {
 
   const value = Number(amount.replace(/[,\s원]/g, ''))
   const amountOk = /^\d+$/.test(amount.replace(/[,\s원]/g, '')) && value > 0
-  const canSave = !!member && amountOk && (cash || files.length > 0) && !saving
+  const canSave = !!member && amountOk && (!needReceipt || files.length > 0) && !saving
 
   const save = async () => {
     if (!member || !canSave) return
@@ -153,11 +155,11 @@ export default function EntryApp({ home }: { home: string }) {
     try {
       const fd = new FormData()
       fd.set('member_id', member.id); fd.set('year', String(year)); fd.set('month', String(month))
-      fd.set('amount', String(value)); fd.set('method', cash ? 'cash' : 'card')
+      fd.set('amount', String(value)); fd.set('method', method)
       if (memo.trim()) fd.set('memo', memo.trim())
       for (const f of files) fd.append('receipt', await shrink(f), 'receipt.jpg')
       await fetch('/api/fees/entry', { method: 'POST', body: fd }).then(json)
-      setNotice(`${member.name} ${month}월 ${won(value)}원 입력 완료${cash ? ' (현금)' : ''}`)
+      setNotice(`${member.name} ${month}월 ${won(value)}원 입력 완료 (${METHOD_LABEL[method]})`)
       resetForm()
       setInfoTick(t => t + 1)
       setMineTick(t => t + 1)
@@ -246,7 +248,7 @@ export default function EntryApp({ home }: { home: string }) {
                   <div key={e.id} className="en-entry">
                     <span>{new Date(e.created_at).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })}</span>
                     <b>{won(e.amount)}원</b>
-                    <span className={'en-tag ' + e.method}>{e.method === 'cash' ? '현금' : '카드·이체'}</span>
+                    <span className={'en-tag ' + e.method}>{METHOD_LABEL[e.method] ?? e.method}</span>
                     {e.receipt_count > 0 && (
                       <button className="en-view" onClick={() => setViewing({ id: e.id, title: `${member.name} · ${won(e.amount)}원` })}>영수증 {e.receipt_count}장 보기</button>
                     )}
@@ -263,33 +265,35 @@ export default function EntryApp({ home }: { home: string }) {
               onChange={e => setAmount(e.target.value)} />
             {amountOk && <div className="en-muted" style={{ marginTop: 4 }}>{won(value)}원</div>}
 
-            <label className="en-check">
-              <input type="checkbox" checked={cash} onChange={e => { setCash(e.target.checked); if (e.target.checked) clearFiles() }} />
-              현금 결제 (영수증 없음)
-            </label>
+            <label className="en-label">결제 방식</label>
+            <div className="en-methods">
+              {(['card', 'cash', 'transfer'] as PayMethod[]).map(m => (
+                <button key={m} type="button" className={method === m ? 'on' : ''} onClick={() => setMethod(m)}>{METHOD_LABEL[m]}</button>
+              ))}
+            </div>
 
-            {!cash && (
-              <>
-                <label className="en-label">영수증 사진 <span style={{ color: '#b91c1c' }}>필수</span> <span className="en-muted">(최대 {MAX_RECEIPTS}장)</span></label>
-                {previews.length > 0 && (
-                  <div className="en-thumbs">
-                    {previews.map((u, i) => (
-                      <div key={u} className="en-thumb">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={u} alt={`영수증 ${i + 1}`} />
-                        <button onClick={() => removeFile(i)} aria-label={`영수증 ${i + 1} 빼기`}>×</button>
-                      </div>
-                    ))}
+            <label className="en-label">
+              {method === 'transfer' ? '사진' : '영수증 사진'}{' '}
+              {needReceipt ? <span style={{ color: '#b91c1c' }}>필수</span> : <span className="en-muted">(없어도 됨)</span>}{' '}
+              <span className="en-muted">(최대 {MAX_RECEIPTS}장)</span>
+            </label>
+            {previews.length > 0 && (
+              <div className="en-thumbs">
+                {previews.map((u, i) => (
+                  <div key={u} className="en-thumb">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={u} alt={`영수증 ${i + 1}`} />
+                    <button onClick={() => removeFile(i)} aria-label={`영수증 ${i + 1} 빼기`}>×</button>
                   </div>
-                )}
-                {files.length < MAX_RECEIPTS && (
-                  <label className="en-file">
-                    <input type="file" accept="image/*" multiple style={{ display: 'none' }}
-                      onChange={e => { addFiles(e.target.files); e.target.value = '' }} />
-                    {files.length === 0 ? '📷 영수증 사진 첨부' : `+ 영수증 더 붙이기 (${files.length}장 첨부됨)`}
-                  </label>
-                )}
-              </>
+                ))}
+              </div>
+            )}
+            {files.length < MAX_RECEIPTS && (
+              <label className="en-file">
+                <input type="file" accept="image/*" multiple style={{ display: 'none' }}
+                  onChange={e => { addFiles(e.target.files); e.target.value = '' }} />
+                {files.length === 0 ? '📷 사진 첨부' : `+ 사진 더 붙이기 (${files.length}장 첨부됨)`}
+              </label>
             )}
 
             <label className="en-label">메모 <span className="en-muted">(선택)</span></label>
@@ -297,7 +301,7 @@ export default function EntryApp({ home }: { home: string }) {
               value={memo} onChange={e => setMemo(e.target.value)} style={{ resize: 'vertical', fontFamily: 'inherit' }} />
 
             <button className="en-save" disabled={!canSave} onClick={save}>
-              {saving ? '저장 중...' : !amountOk ? '금액을 입력하세요' : !cash && files.length === 0 ? '영수증을 첨부하세요' : '입력하기'}
+              {saving ? '저장 중...' : !amountOk ? '금액을 입력하세요' : needReceipt && files.length === 0 ? '카드는 영수증을 첨부하세요' : '입력하기'}
             </button>
           </section>
         )}
@@ -321,7 +325,7 @@ export default function EntryApp({ home }: { home: string }) {
                 <b>{r.member_name}</b>
                 <span className="en-muted">{r.coach_name}</span>
                 <b>{won(r.amount)}원</b>
-                <span className={'en-tag ' + r.method}>{r.method === 'cash' ? '현금' : '카드·이체'}</span>
+                <span className={'en-tag ' + r.method}>{METHOD_LABEL[r.method] ?? r.method}</span>
                 {r.receipt_count > 0 && (
                   <button className="en-view" onClick={() => setViewing({ id: r.id, title: `${r.member_name} · ${won(r.amount)}원` })}>영수증 {r.receipt_count}장 보기</button>
                 )}
@@ -364,6 +368,10 @@ const CSS = `
 .en-entry { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding-top: 6px; font-size: 0.82rem; }
 .en-tag { font-size: 0.7rem; font-weight: 700; padding: 1px 8px; border-radius: 9999px; background: #dbeafe; color: #1e40af; }
 .en-tag.cash { background: #fef3c7; color: #92400e; }
+.en-tag.transfer { background: #ede9fe; color: #5b21b6; }
+.en-methods { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; }
+.en-methods button { padding: 0.7rem 0; border: 1.5px solid #e5e7eb; border-radius: 0.75rem; background: white; font-size: 0.95rem; font-weight: 700; color: #4b5563; cursor: pointer; font-family: inherit; }
+.en-methods button.on { background: #16A34A; border-color: #16A34A; color: white; }
 .en-memo { color: #4b5563; font-size: 0.8rem; white-space: pre-wrap; word-break: break-word; flex-basis: 100%; }
 .en-view { border: 1px solid #bfdbfe; background: #eff6ff; color: #1e40af; border-radius: 0.5rem; font-size: 0.75rem; font-weight: 700; padding: 2px 8px; cursor: pointer; }
 .en-mine { padding: 0.625rem 0; border-bottom: 1px solid #f3f4f6; }

@@ -1,12 +1,12 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { MONTHS, won } from '@/lib/feeCalc'
+import { METHOD_LABEL, MONTHS, PayMethod, won } from '@/lib/feeCalc'
 import { api } from './FeeApp'
 import ReceiptViewer from './ReceiptViewer'
 
 interface Row {
-  id: string; amount: number; method: 'card' | 'cash'; has_receipt: boolean; receipt_count: number; memo: string | null
+  id: string; amount: number; method: PayMethod; has_receipt: boolean; receipt_count: number; memo: string | null
   created_by_name: string | null; created_at: string; member_name: string; coach_name: string
 }
 
@@ -50,7 +50,7 @@ export default function EntriesTab({ year, defaultMonth, reload }: { year: numbe
   const shown = (rows ?? []).filter(r => !key
     || [r.member_name, r.coach_name, r.memo ?? '', r.created_by_name ?? ''].some(t => t.replace(/\s+/g, '').includes(key)))
   const total = (rows ?? []).reduce((a, r) => a + r.amount, 0)
-  const cash = (rows ?? []).filter(r => r.method === 'cash')
+  const byMethod = (m: PayMethod) => { const l = (rows ?? []).filter(r => r.method === m); return `${l.length}건 · ${won(l.reduce((a, r) => a + r.amount, 0))}` }
 
   return (
     <div>
@@ -80,7 +80,9 @@ export default function EntriesTab({ year, defaultMonth, reload }: { year: numbe
           <div className="fee-stats">
             <div className="fee-stat"><b>{rows.length}건</b><span>입력 건수</span></div>
             <div className="fee-stat"><b>{won(total)}</b><span>입력 합계</span></div>
-            <div className="fee-stat"><b>{cash.length}건 · {won(cash.reduce((a, r) => a + r.amount, 0))}</b><span>현금 결제</span></div>
+            <div className="fee-stat"><b>{byMethod('card')}</b><span>카드</span></div>
+            <div className="fee-stat"><b>{byMethod('cash')}</b><span>현금</span></div>
+            <div className="fee-stat"><b>{byMethod('transfer')}</b><span>계좌</span></div>
           </div>
           <div className="fee-card">
             <h2>🧾 {year}년 {month}월분 결제 입력 내역</h2>
@@ -94,7 +96,7 @@ export default function EntriesTab({ year, defaultMonth, reload }: { year: numbe
                       <td className="c">{r.coach_name}</td>
                       <td className="stick">{r.member_name}</td>
                       <td style={{ fontWeight: 700 }}>{won(r.amount)}</td>
-                      <td className="c" style={{ color: r.method === 'cash' ? '#92400e' : '#1e40af', fontWeight: 700 }}>{r.method === 'cash' ? '현금' : '카드·이체'}</td>
+                      <td className="c" style={{ color: r.method === 'cash' ? '#92400e' : r.method === 'transfer' ? '#5b21b6' : '#1e40af', fontWeight: 700 }}>{METHOD_LABEL[r.method] ?? r.method}</td>
                       <td className="c">{r.has_receipt ? <button className="fee-btn" onClick={() => setViewing(r)}>{r.receipt_count > 1 ? `보기 (${r.receipt_count}장)` : '보기'}</button> : <span className="fee-zero">없음</span>}</td>
                       <td className="l" style={{ whiteSpace: 'normal', minWidth: '8rem', maxWidth: '18rem' }}>{r.memo ?? ''}</td>
                       <td className="c">{r.created_by_name ?? ''}</td>

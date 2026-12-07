@@ -107,7 +107,7 @@ export async function GET(req: NextRequest) {
   }, { sensitive: true })
 }
 
-/** 결제 1건 입력: 장부의 해당 월 금액에 더하고, 영수증(여러 장 가능)·메모와 함께 기록을 남긴다. 현금이 아니면 영수증 필수. */
+/** 결제 1건 입력: 장부의 해당 월 금액에 더하고, 영수증(여러 장 가능)·메모와 함께 기록을 남긴다. 방식은 카드·현금·계좌. 카드만 영수증 필수. */
 export async function POST(req: NextRequest) {
   const g = await requireRole('owner', 'payment')
   if (g instanceof NextResponse) return g
@@ -122,8 +122,8 @@ export async function POST(req: NextRequest) {
 
   if (!memberId || !Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) return fail('잘못된 요청입니다')
   if (!Number.isInteger(amount) || amount <= 0 || amount > 100_000_000) return fail('금액을 올바르게 입력하세요')
-  if (method !== 'card' && method !== 'cash') return fail('결제 방법이 올바르지 않습니다')
-  if (method !== 'cash' && files.length === 0) return fail('영수증 사진을 첨부하세요. 현금 결제만 영수증 없이 입력할 수 있습니다.')
+  if (method !== 'card' && method !== 'cash' && method !== 'transfer') return fail('결제 방법이 올바르지 않습니다')
+  if (method === 'card' && files.length === 0) return fail('카드 결제는 영수증 사진을 첨부해야 합니다.')
   if (files.length > MAX_RECEIPTS) return fail(`영수증은 ${MAX_RECEIPTS}장까지 첨부할 수 있습니다`)
   if (files.some(f => !f.type.startsWith('image/'))) return fail('영수증은 사진 파일만 올릴 수 있습니다')
   if (files.some(f => f.size > MAX_FILE) || files.reduce((a, f) => a + f.size, 0) > MAX_TOTAL) return fail('사진 용량이 너무 큽니다')

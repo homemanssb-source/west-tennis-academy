@@ -38,10 +38,13 @@ const hoursKey = (coachId: string, weekday: number) => `${coachId}|${weekday}`
 
 const PAY_LABEL: Record<PayState, string> = { paid: '결제 완료', unpaid: '미결제', unknown: '장부에 없음' }
 
-export default function TimetableApp({ home, canEdit }: { home: string; canEdit: boolean }) {
+/** solo: 강사 본인 화면. 자기 시간표만 내려받고, 보기만 한다. */
+export default function TimetableApp({ home, canEdit, solo = false }: { home: string; canEdit: boolean; solo?: boolean }) {
+  const ck = solo ? 'ttc:' : 'tt:'
+  const src = solo ? '/api/coach/timetable' : '/api/timetable'
   const now = new Date()
   const [ym, setYm] = useState({ year: now.getFullYear(), month: now.getMonth() + 1 })
-  const [data, setData] = useState<Data | null>(() => cacheGet<Data>(`tt:${now.getFullYear()}-${now.getMonth() + 1}`) ?? null)
+  const [data, setData] = useState<Data | null>(() => cacheGet<Data>(`${solo ? 'ttc:' : 'tt:'}${now.getFullYear()}-${now.getMonth() + 1}`) ?? null)
   const edits = useRef(0)   // 늦게 도착한 예전 응답이 방금 고친 내용을 덮지 않게 한다
   const [error, setError] = useState('')
   const [tick, setTick] = useState(0)
@@ -54,7 +57,7 @@ export default function TimetableApp({ home, canEdit }: { home: string; canEdit:
   useEffect(() => {
     let alive = true
     const editsAtStart = edits.current
-    api(`/api/timetable?year=${ym.year}&month=${ym.month}`, 'GET')
+    api(`${src}?year=${ym.year}&month=${ym.month}`, 'GET')
       .then(d => {
         if (!alive || edits.current !== editsAtStart) return
         const slots: SlotMap = {}
@@ -66,16 +69,16 @@ export default function TimetableApp({ home, canEdit }: { home: string; canEdit:
       })
       .catch(e => { if (alive) { setData(null); setError((e as Error).message) } })
     return () => { alive = false }
-  }, [tick, ym])
+  }, [tick, ym, src])
 
-  useEffect(() => { if (data) cacheSet(`tt:${ym.year}-${ym.month}`, data) }, [data, ym])
+  useEffect(() => { if (data) cacheSet(`${ck}${ym.year}-${ym.month}`, data) }, [data, ym, ck])
 
   const lookup = useMemo(() => makePayLookup(data?.members ?? []), [data])
   const moveMonth = (delta: number) => {
     const d = new Date(ym.year, ym.month - 1 + delta, 1)
     const next = { year: d.getFullYear(), month: d.getMonth() + 1 }
     // 달마다 시간표가 다르므로 다른 달의 표를 잠깐이라도 보여주지 않는다
-    setData(cacheGet<Data>(`tt:${next.year}-${next.month}`) ?? null)
+    setData(cacheGet<Data>(`${ck}${next.year}-${next.month}`) ?? null)
     setYm(next)
   }
 
@@ -117,17 +120,17 @@ export default function TimetableApp({ home, canEdit }: { home: string; canEdit:
 
   if (error) {
     return (
-      <Shell home={home} view={view} setView={setView} canEdit={canEdit}>
+      <Shell home={home} view={view} setView={setView} canEdit={canEdit} solo={solo}>
         <div className="tt-error">
           {error}
-          <div style={{ marginTop: 6, fontWeight: 400 }}>처음 사용이라면 Supabase 에서 db/migration_timetable.sql 을 먼저 실행해야 합니다.</div>
+          {!solo && <div style={{ marginTop: 6, fontWeight: 400 }}>처음 사용이라면 Supabase 에서 db/migration_timetable.sql 을 먼저 실행해야 합니다.</div>}
         </div>
       </Shell>
     )
   }
-  if (!data) return <Shell home={home} view={view} setView={setView} canEdit={canEdit}><div className="tt-empty">불러오는 중...</div></Shell>
+  if (!data) return <Shell home={home} view={view} setView={setView} canEdit={canEdit} solo={solo}><div className="tt-empty">불러오는 중...</div></Shell>
   if (data.coaches.length === 0) {
-    return <Shell home={home} view={view} setView={setView} canEdit={canEdit}><div className="tt-empty">등록된 강사가 없습니다. 강사료 장부에서 강사를 먼저 추가하세요.</div></Shell>
+    return <Shell home={home} view={view} setView={setView} canEdit={canEdit} solo={solo}><div className="tt-empty">등록된 강사가 없습니다. 강사료 장부에서 강사를 먼저 추가하세요.</div></Shell>
   }
 
   const coach = data.coaches.find(c => c.id === coachId) ?? data.coaches[0]
@@ -159,10 +162,10 @@ export default function TimetableApp({ home, canEdit }: { home: string; canEdit:
   )
 
   return (
-    <Shell home={home} view={view} setView={setView} canEdit={canEdit}>
+    <Shell home={home} view={view} setView={setView} canEdit={canEdit} solo={solo}>
       {view === 'coach' && (
         <>
-          {coachPills}
+          {!solo && coachPills}
           {legend}
           <div className="tt-scroll">
             <table className="tt-table">
@@ -414,17 +417,19 @@ function Editor({ target, coachName, suggestions, slots, readOnly, stateOf, onCl
   )
 }
 
-function Shell({ home, view, setView, canEdit, children }: { home: string; view: View; setView: (v: View) => void; canEdit: boolean; children: React.ReactNode }) {
+function Shell({ home, view, setView, canEdit, solo, children }: { home: string; view: View; setView: (v: View) => void; canEdit: boolean; solo: boolean; children: React.ReactNode }) {
   return (
     <div className="tt-wrap">
       <style>{CSS}</style>
       <div className="tt-top">
         <Link href={home} className="tt-back">‹</Link>
-        <h1>주간 시간표</h1>
+        <h1>{solo ? '내 주간 시간표' : '주간 시간표'}</h1>
       </div>
-      <div className="tt-tabs">
-        {VIEWS.filter(v => canEdit || v.key !== 'hours').map(v => <button key={v.key} className={view === v.key ? 'on' : ''} onClick={() => setView(v.key)}>{v.label}</button>)}
-      </div>
+      {!solo && (
+        <div className="tt-tabs">
+          {VIEWS.filter(v => canEdit || v.key !== 'hours').map(v => <button key={v.key} className={view === v.key ? 'on' : ''} onClick={() => setView(v.key)}>{v.label}</button>)}
+        </div>
+      )}
       <div className="tt-body">{children}</div>
     </div>
   )

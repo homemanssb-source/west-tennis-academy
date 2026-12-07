@@ -3,10 +3,12 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 
-interface Staff  { id: string; name: string; phone: string; role: string; is_active: boolean; created_at: string }
+interface Staff  { id: string; name: string; phone: string; role: string; is_active: boolean; created_at: string; fee_coach_id: string | null }
+interface FeeCoach { id: string; name: string; is_active: boolean }
 
 const ROLE_LABEL: Record<string, { label: string; emoji: string; color: string; bg: string }> = {
   payment: { label: '결제담당', emoji: '💳', color: '#92400e', bg: '#fde68a' },
+  coach:   { label: '강사', emoji: '🎾', color: '#166534', bg: '#bbf7d0' },
 }
 
 export default function SettingsPage() {
@@ -18,7 +20,9 @@ export default function SettingsPage() {
   const [showAdd,  setShowAdd]  = useState(false)
   const [editName, setEditName] = useState('')
   const [editPhone,setEditPhone]= useState('')
-  const [form, setForm]         = useState({ name: '', phone: '', role: 'payment' })
+  const [form, setForm]         = useState({ name: '', phone: '', role: 'payment', fee_coach_id: '' })
+  const [coaches, setCoaches]   = useState<FeeCoach[]>([])
+  const [editCoach, setEditCoach] = useState('')
 
   const loadStaff = async () => {
     const res = await fetch('/api/staff')
@@ -29,10 +33,12 @@ export default function SettingsPage() {
 
   useEffect(() => {
     fetch('/api/staff').then(r => r.json()).then(d => { setStaff(Array.isArray(d) ? d : []); setLoadingS(false) })
+    fetch('/api/staff?coaches=1').then(r => r.json()).then(d => { if (Array.isArray(d)) setCoaches(d) }).catch(() => {})
   }, [])
 
   const handleAddStaff = async () => {
     if (!form.name || !form.phone) return alert('이름과 전화번호를 입력해주세요')
+    if (form.role === 'coach' && !form.fee_coach_id) return alert('연결할 강사를 선택해주세요')
     setSaving(true)
     const res = await fetch('/api/staff', {
       method: 'POST',
@@ -43,7 +49,7 @@ export default function SettingsPage() {
     setSaving(false)
     if (!res.ok) return alert(data.error)
     setTempPin(data.temp_pin)
-    setForm({ name: '', phone: '', role: 'payment' })
+    setForm({ name: '', phone: '', role: 'payment', fee_coach_id: '' })
     loadStaff()
   }
 
@@ -53,7 +59,7 @@ export default function SettingsPage() {
     await fetch(`/api/staff/${selected.id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: editName, phone: editPhone }),
+      body: JSON.stringify({ name: editName, phone: editPhone, ...(selected.role === 'coach' && editCoach ? { fee_coach_id: editCoach } : {}) }),
     })
     setSaving(false)
     setSelected(null)
@@ -99,7 +105,7 @@ export default function SettingsPage() {
         {/* 스탭 관리 */}
         <div style={{ background: 'white', borderRadius: '1rem', border: '1.5px solid #f3f4f6', padding: '1.25rem' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem' }}>
-            <h2 style={{ fontFamily: 'Oswald, sans-serif', fontSize: '1rem', fontWeight: 700, color: '#111827' }}>스탭 관리</h2>
+            <h2 style={{ fontFamily: 'Oswald, sans-serif', fontSize: '1rem', fontWeight: 700, color: '#111827' }}>스탭 · 강사 계정</h2>
             <button onClick={() => setShowAdd(true)} style={{ background: '#16A34A', color: 'white', border: 'none', borderRadius: '0.625rem', padding: '0.375rem 0.875rem', fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer', fontFamily: 'Noto Sans KR, sans-serif' }}>
               + 추가
             </button>
@@ -116,11 +122,11 @@ export default function SettingsPage() {
                     <span style={{ fontSize: '1.25rem' }}>{r.emoji}</span>
                     <div style={{ flex: 1 }}>
                       <div style={{ fontWeight: 700, fontSize: '0.875rem', color: '#111827' }}>{s.name}</div>
-                      <div style={{ fontSize: '0.75rem', color: '#6b7280' }}>{s.phone}</div>
+                      <div style={{ fontSize: '0.75rem', color: '#6b7280' }}>{s.phone}{s.role === 'coach' && ` · 장부 강사: ${coaches.find(c => c.id === s.fee_coach_id)?.name ?? '연결 안 됨'}`}</div>
                     </div>
                     <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '2px 8px', borderRadius: '9999px', background: r.bg, color: r.color }}>{r.label}</span>
                     <span style={{ fontSize: '0.7rem', fontWeight: 700, padding: '2px 8px', borderRadius: '9999px', background: s.is_active ? '#dcfce7' : '#fee2e2', color: s.is_active ? '#15803d' : '#b91c1c' }}>{s.is_active ? '활성' : '비활성'}</span>
-                    <button onClick={() => { setSelected(s); setEditName(s.name); setEditPhone(s.phone) }}
+                    <button onClick={() => { setSelected(s); setEditName(s.name); setEditPhone(s.phone); setEditCoach(s.fee_coach_id ?? '') }}
                       style={{ color: '#16A34A', fontWeight: 700, fontSize: '0.8rem', background: 'none', border: 'none', cursor: 'pointer' }}>수정</button>
                   </div>
                 )
@@ -136,14 +142,24 @@ export default function SettingsPage() {
           onClick={e => { if (e.target === e.currentTarget) setShowAdd(false) }}>
           <div style={{ background: 'white', width: '100%', maxWidth: '480px', borderRadius: '1.5rem 1.5rem 0 0', padding: '1.5rem' }}>
             <div style={{ width: '2.5rem', height: '0.25rem', background: '#d1d5db', borderRadius: '9999px', margin: '0 auto 1.25rem' }}></div>
-            <h2 style={{ fontFamily: 'Oswald, sans-serif', fontSize: '1.1rem', fontWeight: 700, marginBottom: '1.25rem' }}>스탭 등록</h2>
+            <h2 style={{ fontFamily: 'Oswald, sans-serif', fontSize: '1.1rem', fontWeight: 700, marginBottom: '1.25rem' }}>계정 등록</h2>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem' }}>
               <div>
                 <label style={{ fontSize: '0.75rem', fontWeight: 700, color: '#6b7280', display: 'block', marginBottom: '6px' }}>역할</label>
                 <select className="input-base" value={form.role} onChange={e => setForm(f => ({ ...f, role: e.target.value }))}>
                   <option value="payment">💳 결제담당</option>
+                  <option value="coach">🎾 강사 (본인 시간표·결제자 보기 전용)</option>
                 </select>
               </div>
+              {form.role === 'coach' && (
+              <div>
+                <label style={{ fontSize: '0.75rem', fontWeight: 700, color: '#6b7280', display: 'block', marginBottom: '6px' }}>연결할 장부 강사 (이 강사의 시간표·결제자만 보입니다)</label>
+                <select className="input-base" value={form.fee_coach_id} onChange={e => { const id = e.target.value; setForm(f => ({ ...f, fee_coach_id: id, name: f.name || (coaches.find(c => c.id === id)?.name ?? '') })) }}>
+                  <option value="">강사 선택</option>
+                  {coaches.map(c => <option key={c.id} value={c.id}>{c.name}{c.is_active ? '' : ' (그만둠)'}</option>)}
+                </select>
+              </div>
+              )}
               <div>
                 <label style={{ fontSize: '0.75rem', fontWeight: 700, color: '#6b7280', display: 'block', marginBottom: '6px' }}>이름</label>
                 <input className="input-base" placeholder="홍길동" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} />
@@ -179,6 +195,15 @@ export default function SettingsPage() {
                 <label style={{ fontSize: '0.75rem', fontWeight: 700, color: '#6b7280', display: 'block', marginBottom: '6px' }}>전화번호</label>
                 <input className="input-base" value={editPhone} onChange={e => handlePhone(e.target.value, setEditPhone)} inputMode="numeric" />
               </div>
+              {selected.role === 'coach' && (
+              <div>
+                <label style={{ fontSize: '0.75rem', fontWeight: 700, color: '#6b7280', display: 'block', marginBottom: '6px' }}>연결할 장부 강사 (이 강사의 시간표·결제자만 보입니다)</label>
+                <select className="input-base" value={editCoach} onChange={e => setEditCoach(e.target.value)}>
+                  <option value="">강사 선택</option>
+                  {coaches.map(c => <option key={c.id} value={c.id}>{c.name}{c.is_active ? '' : ' (그만둠)'}</option>)}
+                </select>
+              </div>
+              )}
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem' }}>
               <button onClick={handleSaveStaff} disabled={saving} style={{ padding: '0.75rem', borderRadius: '0.75rem', border: 'none', background: '#16A34A', color: 'white', fontWeight: 700, cursor: 'pointer', fontFamily: 'Noto Sans KR, sans-serif' }}>

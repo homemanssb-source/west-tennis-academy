@@ -5,10 +5,11 @@ import { makeSessionCookie, SESSION_COOKIE } from '@/lib/session'
 import { Role } from '@/lib/types'
 import { RL, checkRate } from '@/lib/ratelimit'
 
-// 로그인 가능한 역할. 그 외 역할(회원·코치·관리자)은 로그인할 수 없다.
+// 로그인 가능한 역할. 강사는 운영자가 설정에서 장부의 강사와 연결해 준 계정만 있다.
 const ROLE_HOME: Partial<Record<Role, string>> = {
   owner:   '/owner',
   payment: '/payment',
+  coach:   '/coach',
 }
 
 export async function POST(req: NextRequest) {

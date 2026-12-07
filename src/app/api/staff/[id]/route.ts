@@ -32,11 +32,13 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     return NextResponse.json({ ok: true })
   }
 
-  const { name, phone } = body
-  const { error } = await supabaseAdmin
-    .from('profiles')
-    .update({ name, phone: phone?.replace(/-/g,'') })
-    .eq('id', id)
+  const { name, phone, fee_coach_id } = body
+  const patch: Record<string, unknown> = { name, phone: phone?.replace(/-/g,'') }
+  // 강사 계정이면 연결된 장부 강사도 바꿀 수 있다
+  if (fee_coach_id) patch.fee_coach_id = fee_coach_id
+  let q = supabaseAdmin.from('profiles').update(patch).eq('id', id)
+  if (fee_coach_id) q = q.eq('role', 'coach')
+  const { error } = await q
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json({ ok: true })
 }

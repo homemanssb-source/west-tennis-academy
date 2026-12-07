@@ -1,0 +1,33 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { supabaseAdmin } from '@/lib/supabase-admin'
+import { requireCoach, periodOf } from '@/lib/coachSelf'
+import { ok, fail } from '@/lib/respond'
+
+// 강사 본인의 주간 시간표(해당 월)와 회원별 결제 여부. 다른 강사 자료는 내려주지 않는다.
+export async function GET(req: NextRequest) {
+  const c = await requireCoach()
+  if (c instanceof NextResponse) return c
+  const { year, month } = periodOf(req.nextUrl.searchParams)
+  const ym = year * 12 + month
+
+  const [coach, slots, hours, members, paid] = await Promise.all([
+    supabaseAdmin.from('fee_coaches').select('id, name').eq('id', c.coachId),
+    supabaseAdmin.from('tt_slots').select('coach_id, weekday, start_min, names').eq('coach_id', c.coachId)
+      .lte('from_ym', ym).or(`until_ym.is.null,until_ym.gt.${ym}`).limit(5000),
+    supabaseAdmin.from('tt_coach_hours').select('coach_id, weekday, is_off, start_min, end_min').eq('coach_id', c.coachId),
+    supabaseAdmin.from('fee_members').select('id, coach_id, name').eq('coach_id', c.coachId).order('name').limit(5000),
+    supabaseAdmin.from('fee_payments').select('member_id, member:fee_members!inner(coach_id)')
+      .eq('member.coach_id', c.coachId).eq('year', year).eq('month', month).gt('amount', 0).limit(5000),
+  ])
+  const err = coach.error ?? slots.error ?? hours.error ?? members.error ?? paid.error
+  if (err) return fail(err.message, 500)
+
+  const paidIds = new Set((paid.data ?? []).map(r => r.member_id))
+  return ok({
+    year, month,
+    coaches: coach.data,
+    slots: slots.data,
+    hours: hours.data,
+    members: (members.data ?? []).map(m => ({ coach_id: m.coach_id, name: m.name, paid: paidIds.has(m.id) })),
+  }, { sensitive: true })
+}

@@ -9,6 +9,7 @@ export default async function RootPage() {
     const roleHome: Record<string, string> = {
       owner: '/owner',
       payment: '/payment',
+      coach: '/coach',
     }
     redirect(roleHome[session.role] ?? '/auth/owner')
   }
@@ -175,6 +176,32 @@ export default async function RootPage() {
                 fontSize: '0.7rem', color: '#9ca3af',
                 marginTop: '1px', fontFamily: '"Noto Sans KR", sans-serif',
               }}>회원결제 입력 · 강사료 장부</div>
+            </div>
+            <span style={{ color: '#d1d5db', fontSize: '1.25rem' }}>›</span>
+          </div>
+        </Link>
+
+        <Link href="/auth/coach" style={{ textDecoration: 'none', display: 'block' }}>
+          <div style={{
+            display: 'flex', alignItems: 'center', gap: '1rem',
+            padding: '1.125rem 1.25rem',
+            borderLeft: '3px solid #e5e7eb',
+            marginBottom: '0.25rem',
+          }}>
+            <div style={{
+              fontFamily: 'Oswald, sans-serif',
+              fontSize: '1.75rem', fontWeight: 700,
+              color: '#e5e7eb', flexShrink: 0, width: '32px',
+            }}>03</div>
+            <div style={{ flex: 1 }}>
+              <div style={{
+                fontWeight: 700, fontSize: '0.925rem', color: '#111827',
+                fontFamily: '"Noto Sans KR", sans-serif',
+              }}>강사 로그인</div>
+              <div style={{
+                fontSize: '0.7rem', color: '#9ca3af',
+                marginTop: '1px', fontFamily: '"Noto Sans KR", sans-serif',
+              }}>내 시간표 · 결제 여부 · 결제자 목록</div>
             </div>
             <span style={{ color: '#d1d5db', fontSize: '1.25rem' }}>›</span>
           </div>

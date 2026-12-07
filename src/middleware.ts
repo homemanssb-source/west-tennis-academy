@@ -3,16 +3,18 @@ import { verifySession } from '@/lib/sessionToken'
 
 const COOKIE = 'wta-session'
 
-// 역할별 허용 경로 (대표와 결제담당만 로그인한다)
+// 역할별 허용 경로 (대표, 결제담당, 강사)
 const ROLE_PATHS: Record<string, string[]> = {
   owner:   ['/owner', '/payment'],
   payment: ['/payment'],
+  coach:   ['/coach'],
 }
 
 // 역할별 로그인 후 기본 이동 경로
 const ROLE_HOME: Record<string, string> = {
   owner:   '/owner',
   payment: '/payment',
+  coach:   '/coach',
 }
 
 export async function middleware(req: NextRequest) {
@@ -66,5 +68,6 @@ export const config = {
     '/setup',
     '/owner/:path*',
     '/payment/:path*',
+    '/coach/:path*',
   ],
 }
