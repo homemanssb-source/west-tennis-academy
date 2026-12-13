@@ -27,6 +27,7 @@
 | `migration_fee_ledger.sql` | 강사, 회원, 월별 결제, 정산 조건, 방학예약금 |
 | `migration_fee_entries.sql` | 결제 입력 기록 (영수증은 비공개 버킷 `fee-receipts`) |
 | `migration_timetable.sql`, `migration_timetable_months.sql` | 주간 시간표, 달별 적용 기간 |
+| `migration_timetable_leaves.sql` | 휴원(방학 등으로 잠깐 쉼)과 그 자리의 임시 회원 |
 | `migration_coach_ended.sql` | 강사 그만둔 날짜 |
 | `migration_security_audit.sql` | 장부 변경 기록, 예전 테이블 잠금 |
 

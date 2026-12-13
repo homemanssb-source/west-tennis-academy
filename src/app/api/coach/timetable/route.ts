@@ -10,7 +10,7 @@ export async function GET(req: NextRequest) {
   const { year, month } = periodOf(req.nextUrl.searchParams)
   const ym = year * 12 + month
 
-  const [coach, slots, hours, members, paid] = await Promise.all([
+  const [coach, slots, hours, members, paid, leaves] = await Promise.all([
     supabaseAdmin.from('fee_coaches').select('id, name').eq('id', c.coachId),
     supabaseAdmin.from('tt_slots').select('coach_id, weekday, start_min, names').eq('coach_id', c.coachId)
       .lte('from_ym', ym).or(`until_ym.is.null,until_ym.gt.${ym}`).limit(5000),
@@ -18,6 +18,9 @@ export async function GET(req: NextRequest) {
     supabaseAdmin.from('fee_members').select('id, coach_id, name').eq('coach_id', c.coachId).order('name').limit(5000),
     supabaseAdmin.from('fee_payments').select('member_id, member:fee_members!inner(coach_id)')
       .eq('member.coach_id', c.coachId).eq('year', year).eq('month', month).gt('amount', 0).limit(5000),
+    // 그 달에 쉬고 있는 회원. 휴원 테이블을 아직 만들지 않았으면(오류) 빈 목록으로 본다.
+    supabaseAdmin.from('tt_leaves').select('id, coach_id, weekday, start_min, end_min, name, from_ym, return_ym, sub_names, memo')
+      .eq('coach_id', c.coachId).lte('from_ym', ym).or(`return_ym.is.null,return_ym.gt.${ym}`).limit(2000),
   ])
   const err = coach.error ?? slots.error ?? hours.error ?? members.error ?? paid.error
   if (err) return fail(err.message, 500)
@@ -28,6 +31,7 @@ export async function GET(req: NextRequest) {
     coaches: coach.data,
     slots: slots.data,
     hours: hours.data,
+    leaves: leaves.error ? [] : leaves.data,
     members: (members.data ?? []).map(m => ({ coach_id: m.coach_id, name: m.name, paid: paidIds.has(m.id) })),
   }, { sensitive: true })
 }
