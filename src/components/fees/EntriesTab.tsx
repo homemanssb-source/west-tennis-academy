@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { METHOD_LABEL, MONTHS, PayMethod, won } from '@/lib/feeCalc'
 import { api } from './FeeApp'
 import ReceiptViewer from './ReceiptViewer'
+import EntryEditor from './EntryEditor'
 
 interface Row {
   id: string; amount: number; method: PayMethod; has_receipt: boolean; receipt_count: number; memo: string | null
@@ -14,7 +15,7 @@ interface Audit {
   id: string; at: string; actor_name: string | null; action: string; member_name: string | null; coach_name: string | null
   year: number | null; month: number | null; before_value: string | null; after_value: string | null
 }
-const ACTION: Record<string, string> = { cell: '장부 칸 수정', entry_cancel: '입력 취소', member_delete: '회원 삭제', member_rename: '이름 변경' }
+const ACTION: Record<string, string> = { cell: '장부 칸 수정', entry_cancel: '입력 취소', entry_edit: '입력 수정', member_delete: '회원 삭제', member_rename: '이름 변경' }
 
 /** 대표용: 결제담당이 입력한 결제 기록과 영수증 확인 */
 export default function EntriesTab({ year, defaultMonth, reload }: { year: number; defaultMonth: number; reload: () => void }) {
@@ -35,6 +36,7 @@ export default function EntriesTab({ year, defaultMonth, reload }: { year: numbe
   }, [year, month, tick])
 
   const [viewing, setViewing] = useState<Row | null>(null)
+  const [editing, setEditing] = useState<Row | null>(null)
   const [q, setQ] = useState('')
 
   const cancel = async (r: Row) => {
@@ -55,6 +57,10 @@ export default function EntriesTab({ year, defaultMonth, reload }: { year: numbe
   return (
     <div>
       {viewing && <ReceiptViewer entryId={viewing.id} title={`${viewing.member_name} · ${won(viewing.amount)}원`} onClose={() => setViewing(null)} />}
+      {editing && (
+        <EntryEditor entry={editing} title={`${editing.member_name} · ${month}월분`} onClose={() => setEditing(null)}
+          onSaved={() => { setEditing(null); setTick(t => t + 1); reload() }} />
+      )}
       <div className="fee-bar">
         <select className="fee-select" value={month} onChange={e => { setRows(null); setMonth(Number(e.target.value)) }}>
           {MONTHS.map(m => <option key={m} value={m}>{m}월분</option>)}
@@ -100,7 +106,7 @@ export default function EntriesTab({ year, defaultMonth, reload }: { year: numbe
                       <td className="c">{r.has_receipt ? <button className="fee-btn" onClick={() => setViewing(r)}>{r.receipt_count > 1 ? `보기 (${r.receipt_count}장)` : '보기'}</button> : <span className="fee-zero">없음</span>}</td>
                       <td className="l" style={{ whiteSpace: 'normal', minWidth: '8rem', maxWidth: '18rem' }}>{r.memo ?? ''}</td>
                       <td className="c">{r.created_by_name ?? ''}</td>
-                      <td className="no-print c"><button className="fee-del" title="입력 취소" onClick={() => cancel(r)}>×</button></td>
+                      <td className="no-print c" style={{ whiteSpace: 'nowrap' }}><button className="fee-btn" style={{ marginRight: 6 }} onClick={() => setEditing(r)}>수정</button><button className="fee-del" title="입력 취소" onClick={() => cancel(r)}>×</button></td>
                     </tr>
                   ))}
                   {rows.length > 0 && shown.length === 0 && <tr><td colSpan={9} className="c" style={{ padding: '2rem', color: '#9ca3af' }}>검색 결과가 없습니다.</td></tr>}
@@ -131,7 +137,7 @@ export default function EntriesTab({ year, defaultMonth, reload }: { year: numbe
               </table>
             </div>
           </div>
-          <p className="fee-hint">위 표는 결제 입력 화면에서 넣은 기록이고, 아래 표는 장부 표·간단 입력으로 칸을 고치거나 입력을 취소한 기록입니다. 기록은 이 기능이 생긴 뒤의 변경부터 남습니다.</p>
+          <p className="fee-hint">위 표는 결제 입력 화면에서 넣은 기록이고, 아래 표는 장부 표·간단 입력으로 칸을 고치거나 입력을 수정·취소한 기록입니다. 기록은 이 기능이 생긴 뒤의 변경부터 남습니다.</p>
         </>
       )}
     </div>

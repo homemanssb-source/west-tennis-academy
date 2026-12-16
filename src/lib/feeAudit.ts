@@ -4,7 +4,7 @@ import { SessionUser } from './types'
 
 /** 장부 변경 기록 한 줄. 기록 실패가 본 작업을 막지 않도록 오류는 삼킨다. */
 export async function logAudit(who: SessionUser, e: {
-  action: 'cell' | 'entry_cancel' | 'member_delete' | 'member_rename'
+  action: 'cell' | 'entry_cancel' | 'entry_edit' | 'member_delete' | 'member_rename'
   member_id?: string | null
   member_name?: string | null
   coach_name?: string | null

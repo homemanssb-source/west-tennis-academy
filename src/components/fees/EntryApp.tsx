@@ -6,6 +6,7 @@ import { normName } from '@/lib/feeNames'
 import { METHOD_LABEL, PayMethod } from '@/lib/feeCalc'
 import { cacheGet, cacheSet } from '@/lib/screenCache'
 import ReceiptViewer from './ReceiptViewer'
+import EntryEditor, { EditableEntry, shrink } from './EntryEditor'
 
 interface Coach { id: string; name: string }
 interface Member { id: string; coach_id: string; name: string }
@@ -20,22 +21,6 @@ async function json(res: Response) {
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error ?? '요청에 실패했습니다')
   return data
-}
-
-/** 휴대폰 사진은 수 MB 라서 올리기 전에 긴 변 1600px JPEG 로 줄인다 */
-async function shrink(file: File): Promise<Blob> {
-  try {
-    const bmp = await createImageBitmap(file)
-    const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height))
-    const canvas = document.createElement('canvas')
-    canvas.width = Math.round(bmp.width * scale)
-    canvas.height = Math.round(bmp.height * scale)
-    canvas.getContext('2d')!.drawImage(bmp, 0, 0, canvas.width, canvas.height)
-    const blob = await new Promise<Blob | null>(r => canvas.toBlob(r, 'image/jpeg', 0.8))
-    return blob ?? file
-  } catch {
-    return file
-  }
 }
 
 export default function EntryApp({ home }: { home: string }) {
@@ -60,6 +45,7 @@ export default function EntryApp({ home }: { home: string }) {
   const [files, setFiles] = useState<File[]>([])
   const [previews, setPreviews] = useState<string[]>([])
   const [viewing, setViewing] = useState<{ id: string; title: string } | null>(null)
+  const [editing, setEditing] = useState<{ entry: EditableEntry; title: string } | null>(null)
   const [showMine, setShowMine] = useState(false)
   const [mine, setMine] = useState<Mine[] | null>(null)
   const [mineTick, setMineTick] = useState(0)
@@ -253,7 +239,8 @@ export default function EntryApp({ home }: { home: string }) {
                       <button className="en-view" onClick={() => setViewing({ id: e.id, title: `${member.name} · ${won(e.amount)}원` })}>영수증 {e.receipt_count}장 보기</button>
                     )}
                     {e.memo && <span className="en-memo">📝 {e.memo}</span>}
-                    {e.can_delete && <button className="en-x" onClick={() => cancel(e)}>취소</button>}
+                    {e.can_delete && <button className="en-edit" onClick={() => setEditing({ entry: e, title: `${member.name} · ${month}월분` })}>수정</button>}
+                    {e.can_delete && <button className="en-x" style={{ marginLeft: 0 }} onClick={() => cancel(e)}>취소</button>}
                   </div>
                 ))}
                 <div className="en-muted" style={{ marginTop: 4 }}>아래에 입력하는 금액은 여기에 더해집니다.</div>
@@ -329,7 +316,8 @@ export default function EntryApp({ home }: { home: string }) {
                 {r.receipt_count > 0 && (
                   <button className="en-view" onClick={() => setViewing({ id: r.id, title: `${r.member_name} · ${won(r.amount)}원` })}>영수증 {r.receipt_count}장 보기</button>
                 )}
-                {r.can_delete && <button className="en-x" onClick={() => cancel(r)}>취소</button>}
+                {r.can_delete && <button className="en-edit" onClick={() => setEditing({ entry: r, title: `${r.member_name} · ${month}월분` })}>수정</button>}
+                {r.can_delete && <button className="en-x" style={{ marginLeft: 0 }} onClick={() => cancel(r)}>취소</button>}
               </div>
               <div className="en-muted">{new Date(r.created_at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} · 입력: {r.created_by_name || '-'}{r.is_mine ? ' (나)' : ''}</div>
               {r.memo && <div className="en-memo">📝 {r.memo}</div>}
@@ -338,6 +326,10 @@ export default function EntryApp({ home }: { home: string }) {
           </>)}
         </section>
 
+        {editing && (
+          <EntryEditor entry={editing.entry} title={editing.title} onClose={() => setEditing(null)}
+            onSaved={msg => { setEditing(null); setNotice(msg); setInfoTick(t => t + 1); setMineTick(t => t + 1) }} />
+        )}
         {viewing && <ReceiptViewer entryId={viewing.id} title={viewing.title} onClose={() => setViewing(null)} />}
       </div>
     </div>
@@ -380,6 +372,7 @@ const CSS = `
 .en-thumb { position: relative; width: 88px; height: 88px; border-radius: 0.625rem; overflow: hidden; border: 1px solid #e5e7eb; }
 .en-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .en-thumb button { position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; border: 0; border-radius: 50%; background: rgba(0,0,0,.6); color: white; font-size: 0.9rem; line-height: 1; cursor: pointer; }
+.en-edit { margin-left: auto; border: 1px solid #bbf7d0; background: white; color: #15803d; border-radius: 0.5rem; font-size: 0.75rem; font-weight: 700; padding: 2px 8px; cursor: pointer; }
 .en-x { margin-left: auto; border: 1px solid #fecaca; background: white; color: #b91c1c; border-radius: 0.5rem; font-size: 0.75rem; padding: 2px 8px; cursor: pointer; }
 .en-label { display: block; font-size: 0.78rem; font-weight: 700; color: #6b7280; margin: 0.875rem 0 0.375rem; }
 .en-check { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.875rem; font-size: 0.9rem; font-weight: 600; cursor: pointer; }

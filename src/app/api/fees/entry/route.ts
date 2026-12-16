@@ -4,6 +4,7 @@ import { supabaseAdmin } from '@/lib/supabase-admin'
 import { requireRole } from '@/lib/authz'
 import { ok, fail } from '@/lib/respond'
 import { logAudit, memberLabel } from '@/lib/feeAudit'
+import { METHOD_LABEL } from '@/lib/feeCalc'
 
 const BUCKET = 'fee-receipts'
 const MAX_FILE = 4 * 1024 * 1024
@@ -168,6 +169,81 @@ export async function POST(req: NextRequest) {
     return fail(up2.error.message, 500)
   }
   return ok({ ok: true, id: entry.id, total })
+}
+
+/**
+ * 입력 수정: 금액·결제 방식·메모를 고치고 사진을 더 붙인다. 장부 금액은 차액만큼 조정한다.
+ * 대표는 모두, 결제담당은 본인이 넣은 것만. 회원·월은 바꿀 수 없다(그 경우는 취소 후 다시 입력).
+ */
+export async function PATCH(req: NextRequest) {
+  const g = await requireRole('owner', 'payment')
+  if (g instanceof NextResponse) return g
+
+  const form = await req.formData().catch(() => null)
+  if (!form) return fail('잘못된 요청입니다')
+  const id = String(form.get('id') ?? '')
+  const amount = Number(form.get('amount'))
+  const method = String(form.get('method') ?? '')
+  const files = form.getAll('receipt').filter((f): f is File => f instanceof File && f.size > 0)
+  const memo = String(form.get('memo') ?? '').trim().slice(0, 200) || null
+  if (!id) return fail('잘못된 요청입니다')
+
+  const { data: e } = await supabaseAdmin.from('fee_entries')
+    .select('id, member_id, year, month, amount, method, memo, receipt_path, receipt_paths, created_by').eq('id', id).maybeSingle()
+  if (!e) return fail('입력 기록을 찾을 수 없습니다', 404)
+  if (g.role !== 'owner' && e.created_by !== g.id) return fail('본인이 입력한 것만 수정할 수 있습니다', 403)
+
+  const oldPaths = pathsOf(e)
+  if (!Number.isInteger(amount) || amount <= 0 || amount > 100_000_000) return fail('금액을 올바르게 입력하세요')
+  if (method !== 'card' && method !== 'cash' && method !== 'transfer') return fail('결제 방법이 올바르지 않습니다')
+  if (method === 'card' && oldPaths.length + files.length === 0) return fail('카드 결제는 영수증 사진을 첨부해야 합니다.')
+  if (oldPaths.length + files.length > MAX_RECEIPTS) return fail(`영수증은 ${MAX_RECEIPTS}장까지 첨부할 수 있습니다`)
+  if (files.some(f => !f.type.startsWith('image/'))) return fail('영수증은 사진 파일만 올릴 수 있습니다')
+  if (files.some(f => f.size > MAX_FILE) || files.reduce((a, f) => a + f.size, 0) > MAX_TOTAL) return fail('사진 용량이 너무 큽니다')
+
+  const added: string[] = []
+  const cleanup = async () => { if (added.length) await supabaseAdmin.storage.from(BUCKET).remove(added) }
+  for (const f of files) {
+    const path = `${e.year}/${String(e.month).padStart(2, '0')}/${randomUUID()}.jpg`
+    const up = await supabaseAdmin.storage.from(BUCKET).upload(path, Buffer.from(await f.arrayBuffer()), { contentType: f.type })
+    if (up.error) { await cleanup(); return fail('영수증 저장 실패: ' + up.error.message, 500) }
+    added.push(path)
+  }
+  const paths = [...oldPaths, ...added]
+
+  const upd = await supabaseAdmin.from('fee_entries')
+    .update({ amount, method, memo, receipt_path: paths[0] ?? null, receipt_paths: paths.length ? paths : null }).eq('id', id)
+  if (upd.error) { await cleanup(); return fail(upd.error.message, 500) }
+
+  // 장부 칸은 차액만큼만 조정한다 (같은 달의 다른 입력은 그대로)
+  const delta = amount - e.amount
+  let total: number | null = null
+  if (delta !== 0) {
+    const { data: cell } = await supabaseAdmin.from('fee_payments').select('amount')
+      .eq('member_id', e.member_id).eq('year', e.year).eq('month', e.month).maybeSingle()
+    total = Math.max(0, (cell?.amount ?? 0) + delta)
+    const r = total === 0
+      ? await supabaseAdmin.from('fee_payments').delete().eq('member_id', e.member_id).eq('year', e.year).eq('month', e.month)
+      : await supabaseAdmin.from('fee_payments').upsert(
+          { member_id: e.member_id, year: e.year, month: e.month, amount: total, mark: null, updated_at: new Date().toISOString() },
+          { onConflict: 'member_id,year,month' },
+        )
+    if (r.error) {
+      await supabaseAdmin.from('fee_entries')
+        .update({ amount: e.amount, method: e.method, memo: e.memo, receipt_path: e.receipt_path, receipt_paths: e.receipt_paths }).eq('id', id)
+      await cleanup()
+      return fail(r.error.message, 500)
+    }
+  }
+
+  const label = (a: number, m: string, memoText: string | null) =>
+    `${a.toLocaleString('ko-KR')} ${METHOD_LABEL[m] ?? m}${memoText ? ` · ${memoText}` : ''}`
+  if (delta !== 0 || method !== e.method || memo !== (e.memo ?? null) || added.length) {
+    await logAudit(g, { action: 'entry_edit', member_id: e.member_id, ...(await memberLabel(e.member_id)), year: e.year, month: e.month,
+      before: label(e.amount, e.method, e.memo ?? null),
+      after: label(amount, method, memo) + (added.length ? ` · 사진 ${added.length}장 추가` : '') })
+  }
+  return ok({ ok: true, total })
 }
 
 /** 입력 취소: 기록을 지우고 장부 금액에서 뺀다. 대표는 모두, 결제담당은 본인이 넣은 것만. */
