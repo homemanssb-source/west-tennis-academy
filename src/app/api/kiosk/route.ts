@@ -3,7 +3,7 @@ import { supabaseAdmin } from '@/lib/supabase-admin'
 import { ok, fail } from '@/lib/respond'
 import { validKioskKey } from '@/lib/kiosk'
 import { KIOSK_OPEN_BEFORE, dateStr, daysIn, kstNowMin, kstToday, parseDate, rosterOn, weekdayOf } from '@/lib/attendance'
-import { dbFail, loadClasses, loadEnrollments } from '@/lib/attendanceServer'
+import { dbFail, loadClasses, loadEnrollments, resolveMakeup } from '@/lib/attendanceServer'
 
 /**
  * 태블릿 셀프 출석. 로그인 대신 주소에 든 열쇠로만 열린다.
@@ -23,7 +23,7 @@ async function today() {
     .map(c => ({ ...c, names: rosterOn(c, date, enrolled.enrollments) }))
   // 그룹 수업을 듣는 모든 아이 (다른 시간에서 옮겨 온 아이가 자기 이름을 찾을 수 있게)
   const everyone = Array.from(new Set([...loaded.classes.flatMap(c => c.names), ...enrolled.enrollments.map(e => e.name)]))
-  return { date, classes, everyone }
+  return { date, classes, everyone, allClasses: loaded.classes, enrollments: enrolled.enrollments }
 }
 
 export async function GET(req: NextRequest) {
@@ -73,8 +73,16 @@ export async function POST(req: NextRequest) {
     if (error) return dbFail(error)
     return ok({ ok: true })
   }
+  // 다른 시간에서 온 아이: 오늘 자기 수업이 있으면 그 수업 대신으로 저절로 잇고, 없으면 선생님이 나중에 날짜를 고른다
+  let makeup = null
+  if (!inRoster) {
+    const r = await resolveMakeup({ name, date: t.date, cls, classes: t.allClasses, enrollments: t.enrollments, wanted: undefined })
+    if ('error' in r) return fail(r.error, r.status ?? 400)
+    makeup = r.makeup
+  }
   const { error } = await at.upsert({
     date: t.date, coach_id: cls.coach_id, start_min: start, name, status: 'present', is_guest: !inRoster,
+    makeup_date: makeup?.date ?? null, makeup_coach_id: makeup?.coach_id ?? null, makeup_start_min: makeup?.start_min ?? null,
     updated_by_name: '태블릿', updated_at: new Date().toISOString(),
   }, { onConflict: 'date,coach_id,start_min,name' })
   if (error) return dbFail(error)

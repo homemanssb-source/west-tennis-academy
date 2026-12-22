@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { WEEKDAYS, TtCoach, hhmm } from '@/lib/timetable'
 import {
-  AttMove, AttRecord, AttStatus, Enrollment, GroupClass, GroupTime,
+  AttMove, AttRecord, AttStatus, Enrollment, GroupClass, GroupTime, MakeupSrc,
   addDays, classKey, dateOf, dateStr, daysIn, enrolledOn, parseDate, recKey, rosterOn, shortDate, weekdayOf,
 } from '@/lib/attendance'
 import { cacheGet, cacheSet } from '@/lib/screenCache'
@@ -13,7 +13,10 @@ type RecMap = Record<string, AttRecord>
 interface Data { coaches: TtCoach[]; classes: GroupClass[]; enrollments: Enrollment[]; canManage: boolean; records: RecMap; moves: AttMove[]
   groupTimes: GroupTime[]; kioskPath: string | null
 }
-type Mark = { name: string; status: AttStatus | null }
+/** makeup: 다른 반에서 온 아이가 어느 날 수업 대신 온 것인지 (안 주면 서버가 같은 날 자기 수업으로 저절로 잇는다) */
+type Mark = { name: string; status: AttStatus | null; makeup?: MakeupSrc | null }
+/** 보강으로 대신할 수 있는 수업 하나. state: 결석으로 적힘 / 아직 체크 안 함 / 아직 오지 않은 날 */
+type Source = MakeupSrc & { state: 'absent' | 'none' | 'future' }
 type View = 'day' | 'month' | 'manage'
 
 async function api(url: string, method: string, body?: unknown) {
@@ -68,13 +71,41 @@ export default function AttendanceApp({ home, today }: { home: string; today: st
   const moves = useMemo(() => {
     if (!data) return []
     const own = Object.values(data.records).filter(r => r.is_guest && r.status === 'present')
-      .map(r => ({ date: r.date, name: r.name, coach_id: r.coach_id, start_min: r.start_min, coach_name: coachName.get(r.coach_id) ?? '' }))
+      .map(r => ({
+        date: r.date, name: r.name, coach_id: r.coach_id, start_min: r.start_min, coach_name: coachName.get(r.coach_id) ?? '',
+        makeup_date: r.makeup_date, makeup_coach_id: r.makeup_coach_id, makeup_start_min: r.makeup_start_min,
+      }))
     return [...data.moves.filter(m => !coachName.has(m.coach_id)), ...own]
   }, [data, coachName])
-  /** 그날 이 아이가 다른 수업에 가서 출석했는지 */
+  const linkedTo = (m: AttMove, s: MakeupSrc) => m.makeup_date === s.date && m.makeup_coach_id === s.coach_id && m.makeup_start_min === s.start_min
+  /**
+   * 이 날 이 수업 대신 다른 수업에 가서 출석했는지(보강).
+   * 연결된 기록을 먼저 찾고, 연결을 고르지 않은 기록은 같은 날 다른 수업에 간 경우만 이 수업을 대신한 것으로 본다.
+   */
   const movedTo = (c: GroupClass, d: string, name: string) =>
-    moves.find(m => m.date === d && m.name === name && !(m.coach_id === c.coach_id && m.start_min === c.start_min))
-  const moveLabel = (m: AttMove) => `${hhmm(m.start_min)}${manyCoaches || !coachName.has(m.coach_id) ? ' ' + m.coach_name : ''}`
+    moves.find(m => m.name === name && linkedTo(m, { date: d, coach_id: c.coach_id, start_min: c.start_min }))
+    ?? moves.find(m => m.name === name && m.makeup_date === null && m.date === d && !(m.coach_id === c.coach_id && m.start_min === c.start_min))
+  /** "17:30 수업으로"(같은 날) 또는 "12/21 16:00 수업으로 보강"(다른 날) */
+  const moveLabel = (m: AttMove, d: string) =>
+    `${m.date === d ? '' : shortDate(m.date) + ' '}${hhmm(m.start_min)}${manyCoaches || !coachName.has(m.coach_id) ? ' ' + m.coach_name : ''} 수업으로${m.date === d ? '' : ' 보강'}`
+  /** name 이 d 날 c 수업에 보강으로 왔을 때 대신할 수 있는 수업들: 같은 달, 자기 명단에 있고, 아직 출석하지 않았고, 다른 보강에 쓰지 않은 날 */
+  const sources = (c: GroupClass, d: string, name: string): Source[] => {
+    if (!data) return []
+    const out: Source[] = []
+    for (let n = 1; n <= daysIn(year, month); n++) {
+      const sd = dateStr(year, month, n), wd = weekdayOf(year, month, n)
+      for (const o of data.classes) {
+        if (o.weekday !== wd || (sd === d && classKey(o) === classKey(c))) continue
+        if (!rosterOn(o, sd, data.enrollments).includes(name)) continue
+        const r = data.records[recKey(sd, o.coach_id, o.start_min, name)]
+        if (r?.status === 'present') continue
+        const src = { date: sd, coach_id: o.coach_id, start_min: o.start_min }
+        if (moves.some(m => m.name === name && linkedTo(m, src) && !(m.date === d && m.coach_id === c.coach_id && m.start_min === c.start_min))) continue
+        out.push({ ...src, state: r ? 'absent' : sd > today ? 'future' : 'none' })
+      }
+    }
+    return out
+  }
 
   const save = (c: GroupClass, d: string, marks: Mark[]) => {
     if (!marks.length) return
@@ -86,24 +117,32 @@ export default function AttendanceApp({ home, today }: { home: string; today: st
       for (const m of marks) {
         const k = recKey(d, c.coach_id, c.start_min, m.name)
         if (m.status === null) delete records[k]
-        else records[k] = { date: d, coach_id: c.coach_id, start_min: c.start_min, name: m.name, status: m.status, is_guest: !rosterOn(c, d, base.enrollments).includes(m.name) }
+        else {
+          records[k] = {
+            date: d, coach_id: c.coach_id, start_min: c.start_min, name: m.name, status: m.status, is_guest: !rosterOn(c, d, base.enrollments).includes(m.name),
+            makeup_date: m.makeup?.date ?? null, makeup_coach_id: m.makeup?.coach_id ?? null, makeup_start_min: m.makeup?.start_min ?? null,
+          }
+        }
       }
       return { key: ymKey, value: { ...base, records } }
     })
+    // 다른 반 아이를 넣거나 뺀 뒤에는 서버가 정한 보강 연결을 다시 받아 온다
+    const guestChange = marks.some(m => !rosterOn(c, d, data?.enrollments ?? []).includes(m.name))
     api('/api/attendance', 'PUT', { date: d, coach_id: c.coach_id, start_min: c.start_min, marks })
+      .then(() => { if (guestChange) setTick(t => t + 1) })
       .catch(e => { alert((e as Error).message); setTick(t => t + 1) })
   }
 
   const body = () => {
     if (!data) return error ? <div className="at-error">{error}</div> : <div className="at-empty">불러오는 중…</div>
     if (view === 'day') {
-      return <DayView data={data} date={date} today={today} setDate={setDate} save={save} movedTo={movedTo} moveLabel={moveLabel}
+      return <DayView data={data} date={date} today={today} setDate={setDate} save={save} movedTo={movedTo} moveLabel={moveLabel} sources={sources}
         coachName={coachName} manyCoaches={manyCoaches} />
     }
     if (view === 'manage' && data.canManage) {
       return <ManageView data={data} today={today} coachName={coachName} onChanged={() => setTick(t => t + 1)} />
     }
-    return <MonthView data={data} year={year} month={month} today={today} moves={moves} movedTo={movedTo}
+    return <MonthView data={data} year={year} month={month} today={today} movedTo={movedTo}
       coachName={coachName} manyCoaches={manyCoaches}
       moveMonth={delta => {
         const d = new Date(year, month - 1 + delta, 1)
@@ -139,15 +178,17 @@ interface Shared {
   coachName: Map<string, string>; manyCoaches: boolean
 }
 
-function DayView({ data, date, today, setDate, save, movedTo, moveLabel, coachName, manyCoaches }: Shared & {
+function DayView({ data, date, today, setDate, save, movedTo, moveLabel, sources, coachName, manyCoaches }: Shared & {
   date: string; setDate: (d: string) => void
   save: (c: GroupClass, d: string, marks: Mark[]) => void
-  moveLabel: (m: AttMove) => string
+  moveLabel: (m: AttMove, d: string) => string
+  sources: (c: GroupClass, d: string, name: string) => Source[]
 }) {
   const { year, month, day } = parseDate(date)!
   const wd = weekdayOf(year, month, day)
   const [adding, setAdding] = useState('')   // "다른 반 아이" 고르는 창이 열린 수업
   const [q, setQ] = useState('')
+  const [picking, setPicking] = useState('')   // 대신할 날짜를 고르는 중인 아이 (수업|이름)
   const classes = data.classes.filter(c => c.weekday === wd)
   const groupDays = new Set(data.classes.map(c => c.weekday))
 
@@ -215,7 +256,19 @@ function DayView({ data, date, today, setDate, save, movedTo, moveLabel, coachNa
           .filter(n => !term || n.includes(term))
           .sort((a, b) => sameDay(a) - sameDay(b) || a.localeCompare(b, 'ko'))
         const typed = term && term.length <= 40 && !names.includes(term) && !guests.includes(term) && !where.has(term) ? term : ''
-        const addGuest = (name: string) => { save(c, date, [{ name, status: 'present' }]); setQ('') }
+        // 오늘 자기 수업이 있으면 그 수업 대신(시간만 옮겨 옴). 없으면 넣은 뒤 어느 날 수업 대신인지 고르게 한다.
+        const addGuest = (name: string) => {
+          const today1 = sources(c, date, name).find(x => x.date === date)
+          save(c, date, [today1 ? { name, status: 'present', makeup: { date: today1.date, coach_id: today1.coach_id, start_min: today1.start_min } } : { name, status: 'present' }])
+          setQ(''); setAdding('')
+          setPicking(today1 ? '' : `${key}|${name}`)
+        }
+        const pickName = picking.startsWith(key + '|') && guests.includes(picking.slice(key.length + 1)) ? picking.slice(key.length + 1) : ''
+        const pickRec = pickName ? rec(pickName) : undefined
+        const srcLabel = (x: MakeupSrc) => {
+          const p = parseDate(x.date)!
+          return `${x.date === date ? '오늘' : `${shortDate(x.date)}(${WEEKDAYS[weekdayOf(p.year, p.month, p.day)]})`} ${hhmm(x.start_min)}${manyCoaches ? ' ' + (coachName.get(x.coach_id) ?? '') : ''}`
+        }
 
         return (
           <div key={key} className="at-card">
@@ -229,31 +282,57 @@ function DayView({ data, date, today, setDate, save, movedTo, moveLabel, coachNa
             <div className="at-chips">
               {names.map(n => {
                 const s = rec(n)?.status
-                const mv = s ? undefined : movedTo(c, date, n)
+                // 결석으로 적혔어도 다른 날 보강으로 메웠으면 보강으로 보여 준다
+                const mv = s === 'present' ? undefined : movedTo(c, date, n)
                 return (
-                  <button key={n} className={'at-chip ' + (s ?? (mv ? 'moved' : 'none'))} onClick={() => cycle(n)}>
-                    <span className="mark">{s === 'present' ? '○' : s === 'absent' ? '×' : mv ? '→' : ''}</span>
+                  <button key={n} className={'at-chip ' + (mv ? 'moved' : s ?? 'none')} onClick={() => cycle(n)}>
+                    <span className="mark">{mv ? (mv.date === date ? '→' : '보') : s === 'present' ? '○' : s === 'absent' ? '×' : ''}</span>
                     <span className="nm">{n}</span>
-                    {mv && <span className="sub">{moveLabel(mv)} 수업으로</span>}
+                    {mv && <span className="sub">{moveLabel(mv, date)}</span>}
                     {!mv && until.get(n) && <span className="sub">{shortDate(until.get(n)!)}까지</span>}
                   </button>
                 )
               })}
               {guests.map(n => (
-                <button key={'g' + n} className="at-chip guest" onClick={() => { if (confirm(`${n} — 오늘 이 수업에서 뺄까요?`)) save(c, date, [{ name: n, status: null }]) }}>
+                <button key={'g' + n} className={'at-chip guest' + (rec(n)?.makeup_date ? '' : ' warn')}
+                  onClick={() => { setAdding(''); setPicking(picking === `${key}|${n}` ? '' : `${key}|${n}`) }}>
                   <span className="mark">○</span>
                   <span className="nm">{n}</span>
-                  <span className="sub">다른 반 · 눌러서 빼기</span>
+                  <span className="sub">{rec(n)?.makeup_date
+                    ? `${srcLabel({ date: rec(n)!.makeup_date!, coach_id: rec(n)!.makeup_coach_id ?? '', start_min: rec(n)!.makeup_start_min ?? 0 })} 수업 대신`
+                    : '⚠ 대신할 날짜 고르기'}</span>
                 </button>
               ))}
             </div>
+            {pickName && (
+              <div className="at-add">
+                <b className="at-pick-title">{pickName} — 어느 날 수업 대신 온 건가요?</b>
+                <div className="at-cands">
+                  {sources(c, date, pickName).map(x => {
+                    const on = pickRec?.makeup_date === x.date && pickRec.makeup_coach_id === x.coach_id && pickRec.makeup_start_min === x.start_min
+                    return (
+                      <button key={x.date + classKey(x)} className={'at-cand' + (on ? ' on' : '')}
+                        onClick={() => { save(c, date, [{ name: pickName, status: 'present', makeup: { date: x.date, coach_id: x.coach_id, start_min: x.start_min } }]); setPicking('') }}>
+                        {srcLabel(x)}<small>{on ? '선택됨' : x.state === 'absent' ? '결석' : x.state === 'future' ? '아직 안 온 날' : '체크 안 함'}</small>
+                      </button>
+                    )
+                  })}
+                  {sources(c, date, pickName).length === 0 && <span className="at-none">이 달에 대신할 수 있는 수업이 없습니다. (이 학생의 정해진 수업이 없거나 모두 출석·보강했습니다)</span>}
+                </div>
+                <div className="at-actions">
+                  {pickRec?.makeup_date && <button className="at-pill" onClick={() => { save(c, date, [{ name: pickName, status: 'present', makeup: null }]); setPicking('') }}>연결 풀기</button>}
+                  <button className="at-del" style={{ marginLeft: 0 }} onClick={() => { if (confirm(`${pickName} — 이 수업에서 뺄까요?`)) { save(c, date, [{ name: pickName, status: null }]); setPicking('') } }}>이 수업에서 빼기</button>
+                  <button className="at-pill" onClick={() => setPicking('')}>닫기</button>
+                </div>
+              </div>
+            )}
             <div className="at-actions">
               {unchecked.length > 0 && (
                 <button className="at-pill on" onClick={() => save(c, date, unchecked.map(name => ({ name, status: 'present' as const })))}>
                   {unchecked.length === names.length ? '전원 출석' : `남은 ${unchecked.length}명 출석`}
                 </button>
               )}
-              <button className="at-pill" onClick={() => { setAdding(adding === key ? '' : key); setQ('') }}>
+              <button className="at-pill" onClick={() => { setAdding(adding === key ? '' : key); setQ(''); setPicking('') }}>
                 {adding === key ? '닫기' : '＋ 다른 반 아이'}
               </button>
             </div>
@@ -278,7 +357,8 @@ function DayView({ data, date, today, setDate, save, movedTo, moveLabel, coachNa
       {classes.length > 0 && (
         <p className="at-hint">
           이름을 누를 때마다 출석(○) → 결석(×) → 체크 안 함 순으로 바뀌고, 누르는 즉시 저장됩니다.
-          오늘만 다른 타임에서 온 아이는 “＋ 다른 반 아이”로 넣으세요. 원래 반에는 결석이 아니라 옮겨 간 것으로 표시됩니다.
+          다른 시간·다른 날에서 온 아이는 “＋ 다른 반 아이”로 넣고, 어느 날 수업 대신인지 고르세요(같은 달 안에서). 그 날 수업은 결석이 아니라 보강으로 표시됩니다.
+          태블릿에서 직접 누른 아이는 파란 칸을 눌러 날짜를 골라 주세요.
           반을 아예 옮긴 아이는 시간표에서 이름을 옮기면 명단이 바뀝니다.
         </p>
       )}
@@ -286,8 +366,8 @@ function DayView({ data, date, today, setDate, save, movedTo, moveLabel, coachNa
   )
 }
 
-function MonthView({ data, year, month, today, moves, movedTo, coachName, manyCoaches, moveMonth, openDay }: Shared & {
-  year: number; month: number; moves: AttMove[]
+function MonthView({ data, year, month, today, movedTo, coachName, manyCoaches, moveMonth, openDay }: Shared & {
+  year: number; month: number
   moveMonth: (delta: number) => void; openDay: (d: string) => void
 }) {
   const isThisMonth = dateStr(year, month, 1).slice(0, 7) === today.slice(0, 7)
@@ -326,26 +406,32 @@ function MonthView({ data, year, month, today, moves, movedTo, coachName, manyCo
         const extra = Array.from(new Set(dates.flatMap(d => Object.values(data.records)
           .filter(r => r.date === d.date && r.coach_id === head.coach_id && r.start_min === head.start_min && !roster.includes(r.name))
           .map(r => r.name)))).sort((a, b) => a.localeCompare(b, 'ko'))
-        const prefix = dateStr(year, month, 1).slice(0, 7)
         const days = Array.from(byWd.keys()).sort((a, b) => a - b).map(w => WEEKDAYS[w]).join('·')
 
         const row = (name: string, guest: boolean) => {
-          let present = 0, absent = 0
+          let present = 0, absent = 0, madeUp = 0
           const cells = dates.map(d => {
             const r = rec(d.date, name)
-            if (r?.status === 'present') { present++; return <td key={d.date} className={r.is_guest ? 'g' : 'p'}>○</td> }
+            if (r?.status === 'present') {
+              present++
+              if (!r.is_guest) return <td key={d.date} className="p">○</td>
+              return r.makeup_date
+                ? <td key={d.date} className="g" title={`${shortDate(r.makeup_date)} ${hhmm(r.makeup_start_min ?? 0)} 수업 대신 옴`}>○</td>
+                : <td key={d.date} className="g u" title="어느 날 수업 대신인지 아직 고르지 않음">○?</td>
+            }
+            const onRoster = rosterOn(d.cls, d.date, data.enrollments).includes(name)
+            // 결석으로 적혔거나 아직 오지 않은 날이라도 다른 날 보강으로 메웠으면 보강으로 센다
+            const mv = onRoster || r ? movedTo(d.cls, d.date, name) : undefined
+            if (mv) { madeUp++; return <td key={d.date} className="m" title={`${shortDate(mv.date)} ${hhmm(mv.start_min)} ${mv.coach_name} 수업으로 ${mv.date === d.date ? '옮겨서 출석' : '보강'}`}>{mv.date === d.date ? '→' : '보'}</td> }
             if (r?.status === 'absent') { absent++; return <td key={d.date} className="a">×</td> }
-            if (!rosterOn(d.cls, d.date, data.enrollments).includes(name)) return <td key={d.date} className="x">·</td>
-            const mv = movedTo(d.cls, d.date, name)
-            return <td key={d.date} className={mv ? 'm' : ''} title={mv ? `${hhmm(mv.start_min)} ${mv.coach_name} 수업으로 옮겨서 출석` : undefined}>{mv ? '→' : ''}</td>
+            if (!onRoster) return <td key={d.date} className="x">·</td>
+            return <td key={d.date} />
           })
-          // 이 달에 다른 수업(다른 타임·다른 강사)으로 가서 받은 횟수
-          const elsewhere = moves.filter(m => m.name === name && m.date.startsWith(prefix) && !(m.coach_id === head.coach_id && m.start_min === head.start_min)).length
           return (
             <tr key={(guest ? 'g' : 'r') + name}>
               <th className="name">{name}{guest && <small>다른 반</small>}{!guest && lastDay(name) && <small className="till">~{shortDate(lastDay(name)!)}</small>}</th>
               {cells}
-              <td className="sum">{present}{!guest && elsewhere > 0 && <small>+{elsewhere}</small>}</td>
+              <td className="sum">{present}{!guest && madeUp > 0 && <small>+{madeUp}</small>}</td>
               <td className="sum">{guest ? '' : absent}</td>
             </tr>
           )
@@ -383,8 +469,9 @@ function MonthView({ data, year, month, today, moves, movedTo, coachName, manyCo
 
       {ordered.length > 0 && (
         <p className="at-hint">
-          ○ 출석 · × 결석 · → 그날 다른 수업으로 옮겨서 출석 · 점(·)은 그 요일 명단에 없는 날, 빈칸은 아직 체크하지 않은 날입니다.
-          출석 옆 +숫자는 다른 수업으로 옮겨서 받은 횟수입니다. 날짜를 누르면 그 날 출석 체크 화면으로 갑니다.
+          ○ 출석 · × 결석 · → 그날 다른 시간으로 옮겨서 출석 · 보 = 다른 날 보강으로 메운 수업 · 파란 ○ = 다른 수업 대신 와서 들은 날(○? 는 대신할 날짜를 아직 안 고름)
+          · 점(·)은 그 요일 명단에 없는 날, 빈칸은 아직 체크하지 않은 날입니다.
+          출석 옆 +숫자는 다른 수업으로 가서 메운 횟수입니다. 날짜를 누르면 그 날 출석 체크 화면으로 갑니다.
         </p>
       )}
     </>
@@ -645,6 +732,11 @@ const CSS = `
 .at-chip.moved .mark { color: #b45309; }
 .at-chip.guest { background: #dbeafe; border-color: #3b82f6; }
 .at-chip.guest .mark { color: #1d4ed8; }
+.at-chip.guest.warn { border-style: dashed; border-color: #f59e0b; background: #fffbeb; }
+.at-chip.guest.warn .sub { color: #b45309; font-weight: 700; }
+.at-pick-title { font-size: 0.9rem; }
+.at-cand.on { background: #dbeafe; border-color: #3b82f6; }
+.at-table td.g.u { color: #b45309; background: #fffbeb; }
 .at-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.75rem; }
 .at-add { margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1.5px dashed #e5e7eb; }
 .at-cands { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.6rem; max-height: 14rem; overflow: auto; }

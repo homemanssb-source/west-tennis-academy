@@ -5,9 +5,12 @@ import { STEP } from './timetable'
 /** 그룹 수업 하나: 같은 사람들로 이어진 칸 묶음. names = 그 달에 실제로 나오는 사람(쉬는 회원 빼고 임시 회원 더함) */
 export interface GroupClass { coach_id: string; weekday: number; start_min: number; end_min: number; names: string[] }
 export type AttStatus = 'present' | 'absent'
-export interface AttRecord { date: string; coach_id: string; start_min: number; name: string; status: AttStatus; is_guest: boolean }
+/** 보강이 대신하는 수업: 그 학생이 원래 듣기로 돼 있던 날짜·수업 */
+export interface MakeupSrc { date: string; coach_id: string; start_min: number }
+interface MakeupCols { makeup_date: string | null; makeup_coach_id: string | null; makeup_start_min: number | null }
+export interface AttRecord extends MakeupCols { date: string; coach_id: string; start_min: number; name: string; status: AttStatus; is_guest: boolean }
 /** 그날 자기 반이 아닌 수업에 가서 출석한 기록 (어느 수업으로 갔는지) */
-export interface AttMove { date: string; name: string; coach_id: string; start_min: number; coach_name: string }
+export interface AttMove extends MakeupCols { date: string; name: string; coach_id: string; start_min: number; coach_name: string }
 
 interface SlotLike { coach_id: string; weekday: number; start_min: number; names: string[] }
 interface LeaveLike { coach_id: string; weekday: number; start_min: number; end_min: number; name: string; sub_names: string[] }

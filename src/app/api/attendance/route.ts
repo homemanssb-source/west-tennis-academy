@@ -4,7 +4,7 @@ import { requireRole } from '@/lib/authz'
 import { requireCoach, periodOf } from '@/lib/coachSelf'
 import { ok, fail } from '@/lib/respond'
 import { AttMove, AttRecord, dateStr, daysIn, kstToday, parseDate, rosterOn, weekdayOf } from '@/lib/attendance'
-import { dbFail, loadClasses, loadEnrollments } from '@/lib/attendanceServer'
+import { ATT_COLS, dbFail, loadClasses, loadEnrollments, resolveMakeup } from '@/lib/attendanceServer'
 import { kioskKey } from '@/lib/kiosk'
 
 /**
@@ -40,10 +40,10 @@ export async function GET(req: NextRequest) {
   const all: AttRecord[] = []
   for (let at = 0; ; at += 1000) {
     const { data, error } = await supabaseAdmin.from('tt_attendance')
-      .select('date, coach_id, start_min, name, status, is_guest')
+      .select(ATT_COLS)
       .gte('date', from).lt('date', to).order('date').order('id').range(at, at + 999)
     if (error) return dbFail(error)
-    all.push(...(data as AttRecord[]))
+    all.push(...(data as unknown as AttRecord[]))
     if (data.length < 1000) break
   }
 
@@ -55,7 +55,10 @@ export async function GET(req: NextRequest) {
   const coachName = new Map((coaches.data ?? []).map(c => [c.id, c.name]))
   const moves: AttMove[] = all
     .filter(r => r.is_guest && r.status === 'present' && (s.coachId === null || ownNames.has(r.name)))
-    .map(r => ({ date: r.date, name: r.name, coach_id: r.coach_id, start_min: r.start_min, coach_name: coachName.get(r.coach_id) ?? '' }))
+    .map(r => ({
+      date: r.date, name: r.name, coach_id: r.coach_id, start_min: r.start_min, coach_name: coachName.get(r.coach_id) ?? '',
+      makeup_date: r.makeup_date, makeup_coach_id: r.makeup_coach_id, makeup_start_min: r.makeup_start_min,
+    }))
 
   return ok({
     year, month, today: kstToday(),
@@ -73,7 +76,8 @@ export async function GET(req: NextRequest) {
 
 /**
  * 출석 체크. marks: [{ name, status }] — status 가 'present'·'absent' 면 적고, null 이면 지운다(체크 안 한 상태).
- * 그 반 명단에 없는 이름은 그날만 온 아이로 적는다.
+ * 그 반 명단에 없는 이름은 그날만 온 아이로 적는다. 이때 makeup: { date, coach_id, start_min } 으로 어느 날 수업 대신인지 연결한다
+ * (없으면 같은 날 자기 수업이 있을 때만 저절로 연결, null 이면 연결 없음).
  */
 export async function PUT(req: NextRequest) {
   const s = await scope()
@@ -91,7 +95,7 @@ export async function PUT(req: NextRequest) {
   const weekday = weekdayOf(day.year, day.month, day.day)
   const cls = loaded.classes.find(c => c.coach_id === coachId && c.weekday === weekday && c.start_min === start)
   if (!cls) return fail('그 날 그 시간에는 그룹 수업이 없습니다')
-  const enrolled = await loadEnrollments(b.date, b.date)
+  const enrolled = await loadEnrollments(dateStr(day.year, day.month, 1), dateStr(day.year, day.month, daysIn(day.year, day.month)))
   if (enrolled.error) return dbFail(enrolled.error)
   const roster = rosterOn(cls, b.date, enrolled.enrollments)
 
@@ -105,7 +109,17 @@ export async function PUT(req: NextRequest) {
     if (m.status !== 'present' && m.status !== 'absent') return fail('출석 값이 올바르지 않습니다')
     const isGuest = !roster.includes(name)
     if (isGuest && m.status !== 'present') return fail('다른 반 아이는 출석만 적을 수 있습니다')
-    upserts.push({ date: b.date, coach_id: coachId, start_min: start, name, status: m.status, is_guest: isGuest, updated_by_name: s.session.name, updated_at: now })
+    let makeup = null
+    if (isGuest) {
+      const r = await resolveMakeup({ name, date: b.date, cls, classes: loaded.classes, enrollments: enrolled.enrollments, wanted: m.makeup })
+      if ('error' in r) return fail(r.error, r.status ?? 400)
+      makeup = r.makeup
+    }
+    upserts.push({
+      date: b.date, coach_id: coachId, start_min: start, name, status: m.status, is_guest: isGuest,
+      makeup_date: makeup?.date ?? null, makeup_coach_id: makeup?.coach_id ?? null, makeup_start_min: makeup?.start_min ?? null,
+      updated_by_name: s.session.name, updated_at: now,
+    })
   }
 
   if (removes.length) {

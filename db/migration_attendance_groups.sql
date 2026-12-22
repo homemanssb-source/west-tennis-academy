@@ -22,3 +22,10 @@ alter table tt_attendance  drop constraint if exists tt_attendance_start_min_che
 alter table tt_attendance  add  constraint tt_attendance_start_min_check  check (start_min between 0 and 1435 and start_min % 5 = 0);
 alter table tt_enrollments drop constraint if exists tt_enrollments_start_min_check;
 alter table tt_enrollments add  constraint tt_enrollments_start_min_check check (start_min between 0 and 1435 and start_min % 5 = 0);
+
+-- 보강 연결: 자기 반이 아닌 수업에 온 기록(is_guest)이 어느 날 어느 수업을 대신한 것인지.
+-- 같은 달 안의 자기 수업 하나를 가리킨다. 비어 있으면 아직 대신할 날짜를 고르지 않은 것.
+alter table tt_attendance add column if not exists makeup_date       date;
+alter table tt_attendance add column if not exists makeup_coach_id   uuid;
+alter table tt_attendance add column if not exists makeup_start_min  int;
+create index if not exists tt_attendance_makeup_idx on tt_attendance(makeup_date) where makeup_date is not null;
