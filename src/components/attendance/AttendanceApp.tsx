@@ -4,13 +4,15 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { WEEKDAYS, TtCoach, hhmm } from '@/lib/timetable'
 import {
-  AttMove, AttRecord, AttStatus, Enrollment, GroupClass,
+  AttMove, AttRecord, AttStatus, Enrollment, GroupClass, GroupTime,
   addDays, classKey, dateOf, dateStr, daysIn, enrolledOn, parseDate, recKey, rosterOn, shortDate, weekdayOf,
 } from '@/lib/attendance'
 import { cacheGet, cacheSet } from '@/lib/screenCache'
 
 type RecMap = Record<string, AttRecord>
-interface Data { coaches: TtCoach[]; classes: GroupClass[]; enrollments: Enrollment[]; canManage: boolean; records: RecMap; moves: AttMove[] }
+interface Data { coaches: TtCoach[]; classes: GroupClass[]; enrollments: Enrollment[]; canManage: boolean; records: RecMap; moves: AttMove[]
+  groupTimes: GroupTime[]; kioskPath: string | null
+}
 type Mark = { name: string; status: AttStatus | null }
 type View = 'day' | 'month' | 'manage'
 
@@ -47,7 +49,7 @@ export default function AttendanceApp({ home, today }: { home: string; today: st
         if (!alive || edits.current !== editsAtStart) return
         const records: RecMap = {}
         for (const r of d.records as AttRecord[]) records[recKey(r.date, r.coach_id, r.start_min, r.name)] = r
-        const value: Data = { coaches: d.coaches, classes: d.classes, enrollments: d.enrollments ?? [], canManage: !!d.can_manage, records, moves: d.moves }
+        const value: Data = { coaches: d.coaches, classes: d.classes, enrollments: d.enrollments ?? [], canManage: !!d.can_manage, records, moves: d.moves, groupTimes: d.group_times ?? [], kioskPath: d.kiosk_path ?? null }
         setError('')
         setLoaded({ key: ymKey, value })
       })
@@ -99,7 +101,7 @@ export default function AttendanceApp({ home, today }: { home: string; today: st
         coachName={coachName} manyCoaches={manyCoaches} />
     }
     if (view === 'manage' && data.canManage) {
-      return <ManageView data={data} today={today} coachName={coachName} manyCoaches={manyCoaches} onChanged={() => setTick(t => t + 1)} />
+      return <ManageView data={data} today={today} coachName={coachName} onChanged={() => setTick(t => t + 1)} />
     }
     return <MonthView data={data} year={year} month={month} today={today} moves={moves} movedTo={movedTo}
       coachName={coachName} manyCoaches={manyCoaches}
@@ -173,7 +175,7 @@ function DayView({ data, date, today, setDate, save, movedTo, moveLabel, coachNa
         {date !== today && <button className="at-pill" onClick={() => { setAdding(''); setDate(today) }}>오늘</button>}
       </div>
 
-      {classes.length === 0 && <div className="at-empty">이 날은 그룹 수업이 없습니다.<br />시간표에서 2명 이상이 들어 있는 칸이 그룹 수업입니다.</div>}
+      {classes.length === 0 && <div className="at-empty">이 날은 그룹 수업이 없습니다.{data.canManage && <><br />“학생 넣기·기간”에서 그룹 수업을 만들 수 있습니다.</>}</div>}
 
       {classes.map(c => {
         const key = classKey(c)
@@ -403,16 +405,21 @@ function sheetsOf(data: Data): GroupClass[][] {
     .sort((a, b) => a[0].start_min - b[0].start_min || (coachOrder.get(a[0].coach_id) ?? 0) - (coachOrder.get(b[0].coach_id) ?? 0))
 }
 
+interface GroupForm { editing: boolean; coach_id: string; start: string; end: string; weekdays: number[] }
+const toMin = (t: string) => { const m = /^(\d{1,2}):(\d{2})$/.exec(t); return m ? Number(m[1]) * 60 + Number(m[2]) : NaN }
+
 interface EnrollForm { key: string; name: string; weekdays: number[]; from: string; until: string }
 
 /** 학생을 그룹 수업에 넣기: 무슨 요일에, 며칠부터 며칠까지. 운영자·결제담당만 쓴다. */
-function ManageView({ data, today, coachName, manyCoaches, onChanged }: {
-  data: Data; today: string; coachName: Map<string, string>; manyCoaches: boolean; onChanged: () => void
+function ManageView({ data, today, coachName, onChanged }: {
+  data: Data; today: string; coachName: Map<string, string>; onChanged: () => void
 }) {
   const [list, setList] = useState<Enrollment[] | null>(null)
   const [error, setError] = useState('')
   const [tick, setTick] = useState(0)
   const [form, setForm] = useState<EnrollForm | null>(null)
+  const [gform, setGform] = useState<GroupForm | null>(null)
+  const [copied, setCopied] = useState(false)
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
@@ -466,7 +473,7 @@ function ManageView({ data, today, coachName, manyCoaches, onChanged }: {
 
   return (
     <>
-      {sheets.length === 0 && <div className="at-empty">시간표에 그룹 수업이 없습니다.<br />먼저 주간 시간표에 2명 이상이 든 수업을 넣어 주세요.</div>}
+      {sheets.length === 0 && <div className="at-empty" style={{ padding: '2rem 1rem' }}>아직 그룹 수업이 없습니다.<br />아래 “＋ 그룹 수업 만들기”로 수업 시간부터 만들어 주세요.</div>}
       <datalist id="at-known">{known.map(n => <option key={n} value={n} />)}</datalist>
 
       {sheets.map(s => {
@@ -474,12 +481,13 @@ function ManageView({ data, today, coachName, manyCoaches, onChanged }: {
         const days = s.map(c => c.weekday).sort((a, b) => a - b)
         const mine = list.filter(e => classKey(e) === key)
         const f = form?.key === key ? form : null
+        const gt = data.groupTimes.find(g => classKey(g) === key)   // 직접 만든 수업이면 고치거나 지울 수 있다
         return (
           <div key={key} className="at-card">
             <div className="at-card-head">
               <div>
                 <b>{hhmm(head.start_min)} 수업</b>
-                <span className="at-coach">{days.map(d => WEEKDAYS[d]).join('·')}요일{manyCoaches ? ` · ${coachName.get(head.coach_id)} 강사` : ''}</span>
+                <span className="at-coach">{hhmm(head.start_min)}~{hhmm(head.end_min)} · {days.map(d => WEEKDAYS[d]).join('·')}요일 · {coachName.get(head.coach_id)} 강사</span>
               </div>
               <div className="at-count">기간 등록 <b>{mine.length}</b>명</div>
             </div>
@@ -487,6 +495,8 @@ function ManageView({ data, today, coachName, manyCoaches, onChanged }: {
             {!f && (
               <div className="at-actions">
                 <button className="at-pill" onClick={() => setForm({ key, name: '', weekdays: days, from: today, until: '' })}>＋ 학생 넣기</button>
+                {gt && <button className="at-pill" onClick={() => setGform({ editing: true, coach_id: gt.coach_id, start: hhmm(gt.start_min), end: hhmm(gt.end_min), weekdays: gt.weekdays })}>수업 요일·시간 고치기</button>}
+                {gt && <button className="at-del" disabled={busy} onClick={() => { if (confirm(`${hhmm(gt.start_min)} 수업을 지울까요?\n넣어 둔 학생 등록과 출석 기록은 남습니다.`)) run(api(`/api/attendance/groups?id=${gt.id}`, 'DELETE')) }}>수업 지우기</button>}
               </div>
             )}
             {f && (
@@ -523,6 +533,62 @@ function ManageView({ data, today, coachName, manyCoaches, onChanged }: {
         )
       })}
 
+      <div className="at-card">
+        <div className="at-card-head"><div><b>그룹 수업 시간</b><span className="at-coach">시간표와 따로, 담당 강사·요일·시각으로 만듭니다</span></div></div>
+        {!gform && (
+          <div className="at-actions" style={{ marginTop: 0 }}>
+            <button className="at-pill on" onClick={() => setGform({ editing: false, coach_id: data.coaches[0]?.id ?? '', start: '16:00', end: '17:30', weekdays: [0, 1, 2, 3, 4] })}>＋ 그룹 수업 만들기</button>
+          </div>
+        )}
+        {gform && (
+          <>
+            <div className="at-form">
+              <label>담당 강사
+                <select className="at-input" value={gform.coach_id} disabled={gform.editing} onChange={e => setGform({ ...gform, coach_id: e.target.value })}>
+                  {data.coaches.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </label>
+              <label>시작
+                <input type="time" step={300} className="at-input" value={gform.start} disabled={gform.editing}
+                  onChange={e => { const m = toMin(e.target.value); setGform({ ...gform, start: e.target.value, end: Number.isNaN(m) || m + 90 > 1440 ? gform.end : hhmm(m + 90) }) }} />
+              </label>
+              <label>끝
+                <input type="time" step={300} className="at-input" value={gform.end} onChange={e => setGform({ ...gform, end: e.target.value })} />
+              </label>
+              <label>요일
+                <div className="days">
+                  {WEEKDAYS.map((d, wd) => (
+                    <button key={d} type="button" className={'at-pill sm' + (gform.weekdays.includes(wd) ? ' on' : '')}
+                      onClick={() => setGform({ ...gform, weekdays: gform.weekdays.includes(wd) ? gform.weekdays.filter(x => x !== wd) : [...gform.weekdays, wd] })}>{d}</button>
+                  ))}
+                </div>
+              </label>
+            </div>
+            <div className="at-actions">
+              <button className="at-pill on" disabled={busy || !gform.coach_id || gform.weekdays.length === 0 || !(toMin(gform.end) > toMin(gform.start))}
+                onClick={() => run(api('/api/attendance/groups', 'POST', {
+                  coach_id: gform.coach_id, start_min: toMin(gform.start), end_min: toMin(gform.end), weekdays: gform.weekdays,
+                }), () => setGform(null))}>{gform.editing ? '고친 내용 저장' : '수업 만들기'}</button>
+              <button className="at-pill" onClick={() => setGform(null)}>취소</button>
+            </div>
+          </>
+        )}
+      </div>
+
+      {data.kioskPath && (
+        <div className="at-card">
+          <div className="at-card-head"><div><b>태블릿 출석 화면</b><span className="at-coach">아이가 자기 이름을 눌러 출석</span></div></div>
+          <p className="at-hint" style={{ margin: '0 0 0.75rem' }}>
+            입구에 둘 태블릿에서 아래 화면을 한 번 열어 두세요. 로그인 없이 열리고, 출석 누르기 말고는 아무것도 할 수 없습니다.
+            수업 시작 30분 전부터 끝날 때까지 그 수업 명단이 저절로 뜹니다. 주소를 아는 사람은 누구나 열 수 있으니 밖에 공유하지 마세요.
+          </p>
+          <div className="at-actions" style={{ marginTop: 0 }}>
+            <a className="at-pill on" href={data.kioskPath} target="_blank" rel="noreferrer" style={{ textDecoration: 'none' }}>태블릿 화면 열기</a>
+            <button className="at-pill" onClick={() => { navigator.clipboard?.writeText(location.origin + data.kioskPath).then(() => setCopied(true)).catch(() => alert(location.origin + data.kioskPath)) }}>{copied ? '복사됨 ✓' : '주소 복사'}</button>
+          </div>
+        </div>
+      )}
+
       {orphans.length > 0 && (
         <div className="at-card">
           <div className="at-card-head"><div><b>시간표에서 없어진 수업</b><span className="at-coach">이 달 시간표에 그룹 수업이 없어 명단에 나오지 않습니다</span></div></div>
@@ -534,7 +600,7 @@ function ManageView({ data, today, coachName, manyCoaches, onChanged }: {
         <p className="at-hint">
           여기서 넣은 학생은 첫 수업일부터 마지막 수업일까지, 고른 요일에만 그 수업 명단에 나옵니다. 마지막 수업일이 지나면 명단에서 저절로 빠집니다.
           마지막 수업일을 비워 두면 지울 때까지 계속 나옵니다. 요일 버튼과 날짜는 누르는 즉시 저장됩니다.
-          시간표에 적힌 회원은 따로 넣지 않아도 명단에 나오며, 수업 자체(시각·요일)를 새로 만드는 것은 주간 시간표에서 합니다.
+          시간표에서 2명 이상이 든 칸도 그룹 수업으로 나오고, 거기 적힌 회원은 따로 넣지 않아도 명단에 나옵니다.
         </p>
       )}
     </>
@@ -594,6 +660,7 @@ const CSS = `
 .at-row.ended > b { color: #9ca3af; }
 .at-row .days, .at-form .days { display: flex; flex-wrap: wrap; gap: 0.3rem; }
 .at-row .until { display: flex; align-items: center; gap: 0.35rem; color: #4b5563; }
+.at-actions .at-del { margin-left: 0; }
 .at-del { margin-left: auto; border: 0; background: none; color: #b91c1c; font-size: 0.8rem; font-weight: 600; cursor: pointer; padding: 0.25rem 0.4rem; }
 .at-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: 0.75rem; }
 .at-form label { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.75rem; font-weight: 600; color: #6b7280; }

@@ -5,6 +5,7 @@ import { requireCoach, periodOf } from '@/lib/coachSelf'
 import { ok, fail } from '@/lib/respond'
 import { AttMove, AttRecord, dateStr, daysIn, kstToday, parseDate, rosterOn, weekdayOf } from '@/lib/attendance'
 import { dbFail, loadClasses, loadEnrollments } from '@/lib/attendanceServer'
+import { kioskKey } from '@/lib/kiosk'
 
 /**
  * 출석부를 쓸 수 있는 사람: 운영자·결제담당(모든 강사), 강사(자기 수업만).
@@ -63,6 +64,8 @@ export async function GET(req: NextRequest) {
     enrollments,
     // 학생을 무슨 요일에 며칠까지 넣을지는 운영자·결제담당만 정한다
     can_manage: s.coachId === null,
+    group_times: s.coachId === null ? loaded.groupTimes : [],
+    kiosk_path: s.coachId === null && kioskKey() ? `/kiosk/${kioskKey()}` : null,
     records: all.filter(r => mine(r.coach_id)),
     moves,
   }, { sensitive: true })

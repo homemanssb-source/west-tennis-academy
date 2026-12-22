@@ -96,3 +96,21 @@ export function rosterOn(c: GroupClass, date: string, enrolls: Enrollment[]): st
 }
 /** "2026-01-15" → "1/15" */
 export const shortDate = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`
+
+/** 직접 만든 그룹 수업 시간: 시간표와 상관없이 강사·요일·시작~끝 시각으로 정한다 */
+export interface GroupTime { id: string; coach_id: string; weekdays: number[]; start_min: number; end_min: number }
+/** 직접 만든 그룹 수업을 시간표에서 나온 수업 목록에 더한다. 같은 강사·요일·시각이 시간표에 이미 있으면 그쪽을 쓴다. */
+export function withGroupTimes(classes: GroupClass[], times: GroupTime[]): GroupClass[] {
+  const out = [...classes]
+  for (const t of times) {
+    for (const weekday of t.weekdays) {
+      if (classes.some(c => c.coach_id === t.coach_id && c.weekday === weekday && c.start_min === t.start_min)) continue
+      out.push({ coach_id: t.coach_id, weekday, start_min: t.start_min, end_min: t.end_min, names: [] })
+    }
+  }
+  return out.sort((a, b) => a.weekday - b.weekday || a.start_min - b.start_min)
+}
+/** 한국 시간 기준 지금 몇 분인지 (자정부터) */
+export const kstNowMin = () => { const d = new Date(Date.now() + 9 * 3600 * 1000); return d.getUTCHours() * 60 + d.getUTCMinutes() }
+/** 태블릿 출석: 수업 시작 몇 분 전부터 받을지 */
+export const KIOSK_OPEN_BEFORE = 30
