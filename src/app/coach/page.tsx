@@ -9,6 +9,7 @@ export default async function CoachHomePage() {
 
   const menus = [
     { emoji: '🗓️', label: '내 주간 시간표', sub: '내 수업 시간표 · 회원 결제 여부', href: '/coach/timetable' },
+    { emoji: '✅', label: '그룹 출석부', sub: '내 그룹 수업 출석 체크 · 월별 출석부', href: '/coach/attendance' },
     { emoji: '📋', label: '결제자 목록', sub: '이번 달 결제한 내 회원과 금액', href: '/coach/payers' },
     { emoji: '🔑', label: 'PIN 변경', sub: '내 로그인 PIN 바꾸기', href: '/coach/pin-change' },
   ]
@@ -19,7 +20,7 @@ export default async function CoachHomePage() {
         <div style={{ maxWidth: '900px', margin: '0 auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <div>
             <div style={{ fontFamily: 'Oswald, sans-serif', fontSize: '1.75rem', fontWeight: 700, color: 'white' }}>WTA</div>
-            <div style={{ color: 'rgba(255,255,255,.7)', fontSize: '0.8rem' }}>강사 화면 (보기 전용)</div>
+            <div style={{ color: 'rgba(255,255,255,.7)', fontSize: '0.8rem' }}>강사 화면</div>
           </div>
           <div style={{ color: 'white', fontWeight: 700, fontSize: '0.9rem' }}>🎾 {session.name}</div>
         </div>
