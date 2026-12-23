@@ -31,14 +31,14 @@ export function nameKeys(ledgerName: string): string[] {
 
 export type PayState = 'paid' | 'unpaid' | 'unknown'
 
-export interface LedgerPerson { coach_id: string; name: string; paid: boolean }
+export interface LedgerPerson { coach_id: string; name: string; paid: boolean; lessons?: number | null }
 
 /**
- * 강사·이름으로 결제 여부를 찾는 함수를 만든다.
+ * 강사·이름으로 장부 회원을 찾는 함수를 만든다.
  * 정확히 같은 이름을 먼저 찾고, 없으면 꼬리말을 뗀 기본 이름으로 찾는다.
  * 같은 강사 장부에 있으면 그것만, 없으면 다른 강사 장부도 본다.
  */
-export function makePayLookup(people: LedgerPerson[]) {
+export function makeLedgerLookup(people: LedgerPerson[]) {
   const exact = new Map<string, LedgerPerson[]>()
   const loose = new Map<string, LedgerPerson[]>()
   const put = (map: Map<string, LedgerPerson[]>, k: string, p: LedgerPerson) => {
@@ -51,11 +51,43 @@ export function makePayLookup(people: LedgerPerson[]) {
     const b = baseName(p.name)
     if (b) put(loose, b, p)
   }
-  return (coachId: string, name: string): PayState => {
-    const hits = exact.get(normName(name)) ?? loose.get(baseName(name))
-    if (!hits || hits.length === 0) return 'unknown'
+  return (coachId: string, name: string): LedgerPerson[] => {
+    const hits = exact.get(normName(name)) ?? loose.get(baseName(name)) ?? []
     const own = hits.filter(h => h.coach_id === coachId)
-    return (own.length ? own : hits).some(h => h.paid) ? 'paid' : 'unpaid'
+    return own.length ? own : hits
+  }
+}
+
+/** 강사·이름으로 결제 여부를 찾는 함수를 만든다 (찾는 규칙은 makeLedgerLookup) */
+export function makePayLookup(people: LedgerPerson[]) {
+  const find = makeLedgerLookup(people)
+  return (coachId: string, name: string): PayState => {
+    const hits = find(coachId, name)
+    return hits.length === 0 ? 'unknown' : hits.some(h => h.paid) ? 'paid' : 'unpaid'
+  }
+}
+
+/** 한 사람의 그 달 수업 횟수 표시. total = 결제 때 적은 횟수, done = 출석부에 적힌 출석 수(출석부를 쓰는 수업만) */
+export interface LessonCount { total: number; done: number | null; text: string; level: 'ok' | 'last' | 'over' }
+/**
+ * 강사·이름으로 그 달 수업 횟수를 찾는 함수를 만든다. 결제 때 횟수를 적지 않았으면 null.
+ * attended = 출석부의 이름별 출석 수. tracked(그룹 수업이라 출석을 적는 자리)면 출석이 0 이어도 "0/8" 로 보여 준다.
+ */
+export function makeLessonLookup(people: LedgerPerson[], attended: { coach_id: string; name: string; count: number }[]) {
+  const find = makeLedgerLookup(people)
+  const done = new Map<string, number>()
+  for (const a of attended) {
+    const k = `${a.coach_id}|${normName(a.name)}`
+    done.set(k, (done.get(k) ?? 0) + a.count)
+  }
+  return (coachId: string, name: string, tracked = false): LessonCount | null => {
+    const withCount = find(coachId, name).filter(h => h.lessons != null)
+    if (withCount.length === 0) return null
+    const total = withCount.reduce((a, h) => a + (h.lessons ?? 0), 0)
+    const n = done.get(`${coachId}|${normName(name)}`) ?? 0
+    if (n === 0 && !tracked) return { total, done: null, text: `${total}회`, level: 'ok' }
+    // 남은 횟수가 1회 이하면 재등록 안내할 때, 넘겼으면 초과
+    return { total, done: n, text: `${n}/${total}`, level: n > total ? 'over' : total - n <= 1 ? 'last' : 'ok' }
   }
 }
 

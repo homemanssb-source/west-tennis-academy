@@ -6,14 +6,14 @@ import { normName } from '@/lib/feeNames'
 import { METHOD_LABEL, PayMethod } from '@/lib/feeCalc'
 import { cacheGet, cacheSet } from '@/lib/screenCache'
 import ReceiptViewer from './ReceiptViewer'
-import EntryEditor, { EditableEntry, shrink } from './EntryEditor'
+import EntryEditor, { EditableEntry, LESSON_PRESETS, lessonsOf, shrink } from './EntryEditor'
 
 interface Coach { id: string; name: string }
 interface Member { id: string; coach_id: string; name: string }
-interface Entry { id: string; amount: number; method: PayMethod; has_receipt: boolean; receipt_count: number; memo: string | null; created_by_name: string | null; created_at: string; can_delete: boolean }
-interface Mine { id: string; amount: number; method: PayMethod; memo: string | null; created_at: string; receipt_count: number; member_name: string; coach_name: string; created_by_name: string; is_mine: boolean; can_delete: boolean }
+interface Entry { id: string; amount: number; method: PayMethod; has_receipt: boolean; receipt_count: number; memo: string | null; lessons: number | null; created_by_name: string | null; created_at: string; can_delete: boolean }
+interface Mine { id: string; amount: number; method: PayMethod; memo: string | null; lessons: number | null; created_at: string; receipt_count: number; member_name: string; coach_name: string; created_by_name: string; is_mine: boolean; can_delete: boolean }
 const MAX_RECEIPTS = 5
-interface MemberMonth { amount: number; mark: string | null; entries: Entry[] }
+interface MemberMonth { amount: number; mark: string | null; lessons: number | null; entries: Entry[] }
 
 const won = (n: number) => n.toLocaleString('ko-KR')
 
@@ -42,6 +42,7 @@ export default function EntryApp({ home }: { home: string }) {
   const [method, setMethod] = useState<PayMethod>('card')
   const needReceipt = method === 'card'
   const [memo, setMemo] = useState('')
+  const [lessons, setLessons] = useState('')
   const [files, setFiles] = useState<File[]>([])
   const [previews, setPreviews] = useState<string[]>([])
   const [viewing, setViewing] = useState<{ id: string; title: string } | null>(null)
@@ -101,7 +102,7 @@ export default function EntryApp({ home }: { home: string }) {
       .catch(e => { if (alive) setError(e.message) })
     return () => { alive = false }
   }, [showMine, year, month, mineTick])
-  const resetForm = () => { setAmount(''); setMethod('card'); setMemo(''); clearFiles() }
+  const resetForm = () => { setAmount(''); setMethod('card'); setMemo(''); setLessons(''); clearFiles() }
   const pickMember = (m: Member | null) => { setMember(m); setInfo(null); setNotice(''); resetForm() }
   const pickCoach = (id: string) => { setCoachId(id); setMemberQ(''); pickMember(null) }
   const moveMonth = (delta: number) => {
@@ -133,7 +134,8 @@ export default function EntryApp({ home }: { home: string }) {
 
   const value = Number(amount.replace(/[,\s원]/g, ''))
   const amountOk = /^\d+$/.test(amount.replace(/[,\s원]/g, '')) && value > 0
-  const canSave = !!member && amountOk && (!needReceipt || files.length > 0) && !saving
+  const count = lessonsOf(lessons)
+  const canSave = !!member && amountOk && count !== undefined && (!needReceipt || files.length > 0) && !saving
 
   const save = async () => {
     if (!member || !canSave) return
@@ -143,9 +145,10 @@ export default function EntryApp({ home }: { home: string }) {
       fd.set('member_id', member.id); fd.set('year', String(year)); fd.set('month', String(month))
       fd.set('amount', String(value)); fd.set('method', method)
       if (memo.trim()) fd.set('memo', memo.trim())
+      if (count) fd.set('lessons', String(count))
       for (const f of files) fd.append('receipt', await shrink(f), 'receipt.jpg')
       await fetch('/api/fees/entry', { method: 'POST', body: fd }).then(json)
-      setNotice(`${member.name} ${month}월 ${won(value)}원 입력 완료 (${METHOD_LABEL[method]})`)
+      setNotice(`${member.name} ${month}월 ${won(value)}원 입력 완료 (${METHOD_LABEL[method]}${count ? ` · ${count}회` : ''})`)
       resetForm()
       setInfoTick(t => t + 1)
       setMineTick(t => t + 1)
@@ -229,12 +232,13 @@ export default function EntryApp({ home }: { home: string }) {
 
             {info && (info.amount > 0 || info.entries.length > 0) && (
               <div className="en-current">
-                <div>이미 입력된 금액 <b>{won(info.amount)}원</b></div>
+                <div>이미 입력된 금액 <b>{won(info.amount)}원</b>{info.lessons != null && <> · 수업 <b>{info.lessons}회</b></>}</div>
                 {info.entries.map(e => (
                   <div key={e.id} className="en-entry">
                     <span>{new Date(e.created_at).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' })}</span>
                     <b>{won(e.amount)}원</b>
                     <span className={'en-tag ' + e.method}>{METHOD_LABEL[e.method] ?? e.method}</span>
+                    {e.lessons != null && <span className="en-tag cnt">{e.lessons}회</span>}
                     {e.receipt_count > 0 && (
                       <button className="en-view" onClick={() => setViewing({ id: e.id, title: `${member.name} · ${won(e.amount)}원` })}>영수증 {e.receipt_count}장 보기</button>
                     )}
@@ -243,7 +247,7 @@ export default function EntryApp({ home }: { home: string }) {
                     {e.can_delete && <button className="en-x" style={{ marginLeft: 0 }} onClick={() => cancel(e)}>취소</button>}
                   </div>
                 ))}
-                <div className="en-muted" style={{ marginTop: 4 }}>아래에 입력하는 금액은 여기에 더해집니다.</div>
+                <div className="en-muted" style={{ marginTop: 4 }}>아래에 입력하는 금액{info.lessons != null ? '과 횟수' : ''}는 여기에 더해집니다.</div>
               </div>
             )}
 
@@ -251,6 +255,17 @@ export default function EntryApp({ home }: { home: string }) {
             <input className="en-input big" inputMode="numeric" placeholder="예: 320000" value={amount}
               onChange={e => setAmount(e.target.value)} />
             {amountOk && <div className="en-muted" style={{ marginTop: 4 }}>{won(value)}원</div>}
+
+            <label className="en-label">이달 수업 횟수 <span className="en-muted">(선택 · 선생님 시간표에 표시됩니다)</span></label>
+            <div className="en-count">
+              {LESSON_PRESETS.map(n => (
+                <button key={n} type="button" className={count === n ? 'on' : ''} onClick={() => setLessons(count === n ? '' : String(n))}>{n}회</button>
+              ))}
+              <input className="en-input" inputMode="numeric" placeholder="직접" aria-label="수업 횟수 직접 입력"
+                value={lessons} onChange={e => setLessons(e.target.value)} />
+              <span className="en-muted">회</span>
+            </div>
+            {count === undefined && <div className="en-muted" style={{ marginTop: 4, color: '#b91c1c' }}>횟수는 1~99 사이 숫자로 입력하세요</div>}
 
             <label className="en-label">결제 방식</label>
             <div className="en-methods">
@@ -288,7 +303,7 @@ export default function EntryApp({ home }: { home: string }) {
               value={memo} onChange={e => setMemo(e.target.value)} style={{ resize: 'vertical', fontFamily: 'inherit' }} />
 
             <button className="en-save" disabled={!canSave} onClick={save}>
-              {saving ? '저장 중...' : !amountOk ? '금액을 입력하세요' : needReceipt && files.length === 0 ? '카드는 영수증을 첨부하세요' : '입력하기'}
+              {saving ? '저장 중...' : !amountOk ? '금액을 입력하세요' : count === undefined ? '횟수를 확인하세요' : needReceipt && files.length === 0 ? '카드는 영수증을 첨부하세요' : '입력하기'}
             </button>
           </section>
         )}
@@ -313,6 +328,7 @@ export default function EntryApp({ home }: { home: string }) {
                 <span className="en-muted">{r.coach_name}</span>
                 <b>{won(r.amount)}원</b>
                 <span className={'en-tag ' + r.method}>{METHOD_LABEL[r.method] ?? r.method}</span>
+                {r.lessons != null && <span className="en-tag cnt">{r.lessons}회</span>}
                 {r.receipt_count > 0 && (
                   <button className="en-view" onClick={() => setViewing({ id: r.id, title: `${r.member_name} · ${won(r.amount)}원` })}>영수증 {r.receipt_count}장 보기</button>
                 )}
@@ -361,6 +377,11 @@ const CSS = `
 .en-tag { font-size: 0.7rem; font-weight: 700; padding: 1px 8px; border-radius: 9999px; background: #dbeafe; color: #1e40af; }
 .en-tag.cash { background: #fef3c7; color: #92400e; }
 .en-tag.transfer { background: #ede9fe; color: #5b21b6; }
+.en-tag.cnt { background: #dcfce7; color: #166534; }
+.en-count { display: flex; align-items: center; gap: 0.5rem; }
+.en-count button { padding: 0.6rem 0.9rem; border: 1.5px solid #e5e7eb; border-radius: 0.75rem; background: white; font-size: 0.95rem; font-weight: 700; color: #4b5563; cursor: pointer; font-family: inherit; white-space: nowrap; }
+.en-count button.on { background: #16A34A; border-color: #16A34A; color: white; }
+.en-count .en-input { width: 5.5rem; text-align: right; }
 .en-methods { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; }
 .en-methods button { padding: 0.7rem 0; border: 1.5px solid #e5e7eb; border-radius: 0.75rem; background: white; font-size: 0.95rem; font-weight: 700; color: #4b5563; cursor: pointer; font-family: inherit; }
 .en-methods button.on { background: #16A34A; border-color: #16A34A; color: white; }

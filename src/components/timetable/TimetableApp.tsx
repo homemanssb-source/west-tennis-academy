@@ -6,12 +6,15 @@ import {
   STEP, DAY_START, DAY_END, WEEKDAYS, SLOT_MINS, TtCoach, TtHours, TtSlot, TtLeave,
   slotKey, hhmm, isWorking, slotLabel, toRanges, toYm, ymLabel, returnLabel,
 } from '@/lib/timetable'
-import { PayState, cellState, makePayLookup } from '@/lib/feeNames'
+import { LessonCount, PayState, cellState, makeLessonLookup, makePayLookup } from '@/lib/feeNames'
 import { cacheGet, cacheSet } from '@/lib/screenCache'
 
 type SlotMap = Record<string, string[]>
 type HoursMap = Record<string, TtHours>
-interface Data { coaches: TtCoach[]; slots: SlotMap; hours: HoursMap; members: { coach_id: string; name: string; paid: boolean }[]; leaves?: TtLeave[] }
+interface Data { coaches: TtCoach[]; slots: SlotMap; hours: HoursMap; members: { coach_id: string; name: string; paid: boolean; lessons?: number | null }[]; leaves?: TtLeave[]
+  /** 출석부의 이름별 그 달 출석 수 */
+  attended?: { coach_id: string; name: string; count: number }[]
+}
 /** 편집 대상: 같은 이름으로 이어진 칸 묶음(= 수업 하나) 또는 빈 칸 하나. names 는 시간표에 원래 적힌 이름(쉬는 회원 포함) */
 interface Target { coachId: string; weekday: number; start: number; end: number; names: string[]; leaves: TtLeave[] }
 type AwayMap = Record<string, TtLeave[]>
@@ -65,6 +68,10 @@ async function api(url: string, method: string, body?: unknown) {
 const hoursKey = (coachId: string, weekday: number) => `${coachId}|${weekday}`
 
 const PAY_LABEL: Record<PayState, string> = { paid: '결제 완료', unpaid: '미결제', unknown: '장부에 없음' }
+const COUNT_TITLE = (c: LessonCount) => c.done === null ? `이달 ${c.total}회 결제`
+  : `출석 ${c.done}회 / 결제 ${c.total}회` + (c.level === 'over' ? ' · 횟수 초과' : c.level === 'last' ? (c.done === c.total ? ' · 횟수를 다 썼습니다' : ' · 1회 남음') : '')
+/** 이름 옆에 붙는 횟수 표시 */
+const CountBadge = ({ c }: { c: LessonCount | null }) => c && <span className={'tt-cnt ' + c.level} title={COUNT_TITLE(c)}>{c.text}</span>
 
 /** solo: 강사 본인 화면. 자기 시간표만 내려받고, 보기만 한다. */
 export default function TimetableApp({ home, canEdit, solo = false }: { home: string; canEdit: boolean; solo?: boolean }) {
@@ -93,7 +100,7 @@ export default function TimetableApp({ home, canEdit, solo = false }: { home: st
         const hours: HoursMap = {}
         for (const h of d.hours as TtHours[]) hours[hoursKey(h.coach_id, h.weekday)] = h
         setError('')
-        setData({ coaches: d.coaches, slots, hours, members: d.members, leaves: d.leaves ?? [] })
+        setData({ coaches: d.coaches, slots, hours, members: d.members, leaves: d.leaves ?? [], attended: d.attended ?? [] })
       })
       .catch(e => { if (alive) { setData(null); setError((e as Error).message) } })
     return () => { alive = false }
@@ -102,6 +109,7 @@ export default function TimetableApp({ home, canEdit, solo = false }: { home: st
   useEffect(() => { if (data) cacheSet(`${ck}${ym.year}-${ym.month}`, data) }, [data, ym, ck])
 
   const lookup = useMemo(() => makePayLookup(data?.members ?? []), [data])
+  const lessonOf = useMemo(() => makeLessonLookup(data?.members ?? [], data?.attended ?? []), [data])
   const viewYm = toYm(ym.year, ym.month)
   // 칸마다 그 달에 걸려 있는 휴원
   const away = useMemo(() => {
@@ -197,6 +205,15 @@ export default function TimetableApp({ home, canEdit, solo = false }: { home: st
     WEEKDAYS.flatMap((_, wd) => SLOT_MINS.flatMap(m => cell(coach.id, wd, m)?.show ?? []))
       .filter(n => lookup(coach.id, n) === 'unpaid'),
   ))
+  // 선택한 강사 회원 중 횟수가 1회 이하로 남았거나 넘긴 사람 (출석부를 쓰는 수업만 알 수 있다)
+  const ending = new Map<string, LessonCount>()
+  for (let wd = 0; wd < WEEKDAYS.length; wd++) for (const m of SLOT_MINS) {
+    const c = cell(coach.id, wd, m)
+    for (const n of c?.show ?? []) {
+      const k = lessonOf(coach.id, n, c!.show.length >= 2 || c!.base.length >= 2)
+      if (k && k.level !== 'ok') ending.set(n, k)
+    }
+  }
   // 선택한 강사 자리 중 다음 달에 원래 회원이 돌아오는 곳
   const returning = (data.leaves ?? []).filter(l => l.coach_id === coach.id && l.return_ym === viewYm + 1)
   const legend = (
@@ -210,6 +227,7 @@ export default function TimetableApp({ home, canEdit, solo = false }: { home: st
       <span><i className="dot unpaid" />미결제</span>
       <span><i className="dot unknown" />장부에 없음</span>
       <span><i className="dot away" />휴원 자리</span>
+      <span><span className="tt-cnt ok" style={{ marginLeft: 0, marginRight: 5, background: '#e5e7eb' }}>3/8</span>출석/결제 횟수</span>
     </div>
   )
   const coachPills = (
@@ -246,10 +264,12 @@ export default function TimetableApp({ home, canEdit, solo = false }: { home: st
                       const main = c.show.length ? slotLabel(c.show) + (c.temps.length ? ' (임시)' : '') : `${awayNames(c)} 휴원`
                       const note = c.leaves.length === 0 ? '' : c.show.length ? `↩ ${awayNames(c)} ${returnLabel(c.leaves[0])}` : returnLabel(c.leaves[0])
                       const text = cont ? (second ? note : '') : single && note && c.show.length ? `${main} ${note}` : main
+                      // 혼자 듣는 칸은 이름 옆에 횟수를 붙인다 (여러 명인 칸은 눌러서 본다)
+                      const count = !cont && c.show.length === 1 ? lessonOf(coach.id, c.show[0], c.base.length >= 2) : null
                       return (
                         <td key={wd} title={cellTitle(c)} onClick={() => openCell(coach.id, wd, min)}
                           className={'on ' + (c.show.length ? stateOf(coach.id, c.show) : 'away') + (c.leaves.length ? ' lv' : '') + (cont ? ' cont' : '') + (second ? ' note' : '')}>
-                          {text}
+                          {text}<CountBadge c={count} />
                         </td>
                       )
                     })}
@@ -266,12 +286,19 @@ export default function TimetableApp({ home, canEdit, solo = false }: { home: st
               </span>
             </div>
           )}
+          {ending.size > 0 && (
+            <div className="tt-return">
+              <b>🔔 재등록 안내 {ending.size}명 <span style={{ fontWeight: 400 }}>(결제한 횟수가 1회 이하로 남았거나 넘김)</span></b>
+              <span>{Array.from(ending, ([n, k]) => `${n} ${k.text}`).join(', ')}</span>
+            </div>
+          )}
           <div className="tt-unpaid">
             <b>{coach.name} 강사 {ym.month}월 미결제 {unpaid.length}명</b>
             {unpaid.length > 0 && <span>{unpaid.join(', ')}</span>}
           </div>
           <p className="tt-hint">
             칸 색으로 그 달 결제 여부를 보여 줍니다(금액은 표시하지 않습니다). 칸을 누르면 이름과 결제 여부를 볼 수 있고, 여러 명이 든 칸은 한 명이라도 미결제면 빨갛게 보입니다.
+            {' '}이름 옆 숫자는 결제할 때 적은 이달 수업 횟수이고, 출석부를 쓰는 그룹 수업은 &quot;출석/횟수&quot;로 보입니다(1회 이하로 남으면 주황, 넘기면 빨강). 여러 명인 칸은 눌러서 한 명씩 볼 수 있습니다.
             {' '}노란 줄이 있는 칸은 원래 회원이 쉬는 자리이고, 돌아오는 달이 되면 원래 회원이 다시 나타나고 임시 회원은 빠집니다.
             {canEdit ? ' 빈 칸을 누르면 수업을 넣을 수 있습니다. 넣거나 뺀 수업은 지금 보고 있는 달부터 적용되고, 이전 달 시간표에는 나타나지 않습니다. 한 칸은 20분이며 회색 칸은 근무시간 밖입니다.' : ''}
           </p>
@@ -382,6 +409,7 @@ export default function TimetableApp({ home, canEdit, solo = false }: { home: st
           viewYm={viewYm}
           leaveOps={leaveOps(target)}
           stateOf={n => lookup(target.coachId, n)}
+          countOf={n => lessonOf(target.coachId, n, target.names.length >= 2)}
           onClose={() => setTarget(null)}
           onSave={(cells) => { saveCells(target.coachId, target.weekday, cells); setTarget(null) }}
         />
@@ -493,9 +521,10 @@ function LeavesList({ coaches, canEdit, tick, onChanged }: { coaches: TtCoach[];
 }
 
 /** 수업 넣기 / 이름 고치기 / 빼기 창 */
-function Editor({ target, coachName, suggestions, slots, readOnly, viewYm, leaveOps, stateOf, onClose, onSave }: {
+function Editor({ target, coachName, suggestions, slots, readOnly, viewYm, leaveOps, stateOf, countOf, onClose, onSave }: {
   target: Target; coachName: string; suggestions: string[]; slots: SlotMap
   readOnly: boolean; viewYm: number; leaveOps: LeaveOps; stateOf: (name: string) => PayState
+  countOf: (name: string) => LessonCount | null
   onClose: () => void; onSave: (cells: { start_min: number; names: string[] }[]) => void
 }) {
   const isNew = target.names.length === 0
@@ -577,6 +606,7 @@ function Editor({ target, coachName, suggestions, slots, readOnly, viewYm, leave
             <span key={n} className={'tt-chip ' + stateOf(n)} title={PAY_LABEL[stateOf(n)]}>
               {n}
               <small>{PAY_LABEL[stateOf(n)]}</small>
+              <CountBadge c={countOf(n)} />
               {!readOnly && target.names.includes(n) && (
                 <button className="word" onClick={() => { setLeaveFor(n); setReturnYm(null) }}>휴원</button>
               )}
@@ -611,6 +641,7 @@ function Editor({ target, coachName, suggestions, slots, readOnly, viewYm, leave
                 <span key={n} className={'tt-chip ' + stateOf(n)} title={PAY_LABEL[stateOf(n)]}>
                   {n}
                   <small>{PAY_LABEL[stateOf(n)]}</small>
+                  <CountBadge c={countOf(n)} />
                   {!readOnly && <button onClick={() => leaveOps.patch(l.id, { sub_names: l.sub_names.filter(x => x !== n) })} aria-label={`임시 ${n} 빼기`}>×</button>}
                 </span>
               ))}
@@ -737,6 +768,9 @@ const CSS = `
 .tt-unpaid { margin-top: 0.625rem; background: #fef2f2; border: 1.5px solid #fecaca; border-radius: 0.75rem; padding: 0.625rem 0.875rem; font-size: 0.85rem; color: #7f1d1d; display: flex; flex-direction: column; gap: 4px; }
 .tt-chip.paid { background: #bbf7d0; color: #14532d; } .tt-chip.unpaid { background: #fecaca; color: #7f1d1d; } .tt-chip.unknown { background: #e5e7eb; color: #374151; }
 .tt-chip small { font-size: 0.68rem; font-weight: 500; opacity: .8; }
+.tt-cnt { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 9999px; background: rgba(255,255,255,.75); color: #1f2937; font-size: 0.86em; font-weight: 700; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.tt-cnt.last { background: #fdba74; color: #7c2d12; }
+.tt-cnt.over { background: #dc2626; color: white; }
 .tt-hint { font-size: 0.75rem; color: #9ca3af; margin: 0.5rem 0 0; line-height: 1.6; }
 .tt-free-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 0; font-size: 0.85rem; }
 .tt-free-row b { min-width: 3.5rem; }

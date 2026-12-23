@@ -7,7 +7,7 @@ import ReceiptViewer from './ReceiptViewer'
 import EntryEditor from './EntryEditor'
 
 interface Row {
-  id: string; amount: number; method: PayMethod; has_receipt: boolean; receipt_count: number; memo: string | null
+  id: string; amount: number; method: PayMethod; has_receipt: boolean; receipt_count: number; memo: string | null; lessons: number | null
   created_by_name: string | null; created_at: string; member_name: string; coach_name: string
 }
 
@@ -94,7 +94,7 @@ export default function EntriesTab({ year, defaultMonth, reload }: { year: numbe
             <h2>🧾 {year}년 {month}월분 결제 입력 내역</h2>
             <div className="fee-scroll">
               <table className="fee-table">
-                <thead><tr><th>입력일시</th><th>강사</th><th className="stick">회원</th><th>금액</th><th>방법</th><th>영수증</th><th>메모</th><th>입력자</th><th className="no-print" /></tr></thead>
+                <thead><tr><th>입력일시</th><th>강사</th><th className="stick">회원</th><th>금액</th><th>횟수</th><th>방법</th><th>영수증</th><th>메모</th><th>입력자</th><th className="no-print" /></tr></thead>
                 <tbody>
                   {shown.map(r => (
                     <tr key={r.id}>
@@ -102,6 +102,7 @@ export default function EntriesTab({ year, defaultMonth, reload }: { year: numbe
                       <td className="c">{r.coach_name}</td>
                       <td className="stick">{r.member_name}</td>
                       <td style={{ fontWeight: 700 }}>{won(r.amount)}</td>
+                      <td className="c">{r.lessons != null ? `${r.lessons}회` : ''}</td>
                       <td className="c" style={{ color: r.method === 'cash' ? '#92400e' : r.method === 'transfer' ? '#5b21b6' : '#1e40af', fontWeight: 700 }}>{METHOD_LABEL[r.method] ?? r.method}</td>
                       <td className="c">{r.has_receipt ? <button className="fee-btn" onClick={() => setViewing(r)}>{r.receipt_count > 1 ? `보기 (${r.receipt_count}장)` : '보기'}</button> : <span className="fee-zero">없음</span>}</td>
                       <td className="l" style={{ whiteSpace: 'normal', minWidth: '8rem', maxWidth: '18rem' }}>{r.memo ?? ''}</td>
@@ -109,8 +110,8 @@ export default function EntriesTab({ year, defaultMonth, reload }: { year: numbe
                       <td className="no-print c" style={{ whiteSpace: 'nowrap' }}><button className="fee-btn" style={{ marginRight: 6 }} onClick={() => setEditing(r)}>수정</button><button className="fee-del" title="입력 취소" onClick={() => cancel(r)}>×</button></td>
                     </tr>
                   ))}
-                  {rows.length > 0 && shown.length === 0 && <tr><td colSpan={9} className="c" style={{ padding: '2rem', color: '#9ca3af' }}>검색 결과가 없습니다.</td></tr>}
-                  {rows.length === 0 && <tr><td colSpan={9} className="c" style={{ padding: '2rem', color: '#9ca3af' }}>이 달에 입력된 결제가 없습니다.</td></tr>}
+                  {rows.length > 0 && shown.length === 0 && <tr><td colSpan={10} className="c" style={{ padding: '2rem', color: '#9ca3af' }}>검색 결과가 없습니다.</td></tr>}
+                  {rows.length === 0 && <tr><td colSpan={10} className="c" style={{ padding: '2rem', color: '#9ca3af' }}>이 달에 입력된 결제가 없습니다.</td></tr>}
                 </tbody>
               </table>
             </div>

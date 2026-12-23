@@ -22,7 +22,16 @@ export async function shrink(file: File): Promise<Blob> {
   }
 }
 
-export interface EditableEntry { id: string; amount: number; method: PayMethod; memo: string | null; receipt_count: number }
+export interface EditableEntry { id: string; amount: number; method: PayMethod; memo: string | null; receipt_count: number; lessons?: number | null }
+
+/** 자주 쓰는 수업 횟수 */
+export const LESSON_PRESETS = [4, 8, 12]
+/** 횟수 칸에 적은 글자 → 숫자. 비우면 null, 1~99 가 아니면 undefined */
+export function lessonsOf(text: string): number | null | undefined {
+  const t = text.replace(/[\s회]/g, '')
+  if (!t) return null
+  return /^\d{1,2}$/.test(t) && Number(t) >= 1 ? Number(t) : undefined
+}
 
 const S = {
   label: { display: 'block', fontSize: '0.78rem', fontWeight: 700, color: '#6b7280', margin: '0.875rem 0 0.375rem' },
@@ -38,6 +47,7 @@ export default function EntryEditor({ entry, title, onClose, onSaved }: {
   const [amount, setAmount] = useState(String(entry.amount))
   const [method, setMethod] = useState<PayMethod>(entry.method)
   const [memo, setMemo] = useState(entry.memo ?? '')
+  const [lessons, setLessons] = useState(entry.lessons ? String(entry.lessons) : '')
   const [files, setFiles] = useState<File[]>([])
   const [previews, setPreviews] = useState<string[]>([])
   const [saving, setSaving] = useState(false)
@@ -61,8 +71,10 @@ export default function EntryEditor({ entry, title, onClose, onSaved }: {
   const value = Number(digits)
   const amountOk = /^\d+$/.test(digits) && value > 0
   const needReceipt = method === 'card' && entry.receipt_count + files.length === 0
-  const changed = value !== entry.amount || method !== entry.method || memo.trim() !== (entry.memo ?? '') || files.length > 0
-  const canSave = amountOk && !needReceipt && changed && !saving
+  const count = lessonsOf(lessons)
+  const countChanged = count !== undefined && count !== (entry.lessons ?? null)
+  const changed = value !== entry.amount || method !== entry.method || memo.trim() !== (entry.memo ?? '') || files.length > 0 || countChanged
+  const canSave = amountOk && count !== undefined && !needReceipt && changed && !saving
 
   const save = async () => {
     if (!canSave) return
@@ -70,6 +82,7 @@ export default function EntryEditor({ entry, title, onClose, onSaved }: {
     try {
       const fd = new FormData()
       fd.set('id', entry.id); fd.set('amount', String(value)); fd.set('method', method); fd.set('memo', memo.trim())
+      if (countChanged) fd.set('lessons', count === null ? '' : String(count))
       for (const f of files) fd.append('receipt', await shrink(f), 'receipt.jpg')
       const res = await fetch('/api/fees/entry', { method: 'PATCH', body: fd })
       const d = await res.json().catch(() => ({}))
@@ -98,6 +111,19 @@ export default function EntryEditor({ entry, title, onClose, onSaved }: {
             {won(entry.amount)}원 → <b style={{ color: '#111827' }}>{won(value)}원</b> (장부에서 {value > entry.amount ? '+' : '−'}{won(Math.abs(value - entry.amount))}원)
           </div>
         )}
+
+        <label style={S.label}>이달 수업 횟수 <span style={S.muted}>(선택 · 시간표에 표시됩니다)</span></label>
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+          {LESSON_PRESETS.map(n => (
+            <button key={n} type="button" onClick={() => setLessons(count === n ? '' : String(n))}
+              style={{ ...S.btn, padding: '0.55rem 0.9rem', ...(count === n ? { background: '#16A34A', borderColor: '#16A34A', color: 'white' } : {}) }}>
+              {n}회
+            </button>
+          ))}
+          <input style={{ ...S.input, width: '5.5rem', textAlign: 'right' }} inputMode="numeric" placeholder="직접" aria-label="수업 횟수 직접 입력"
+            value={lessons} onChange={e => setLessons(e.target.value)} />
+          <span style={S.muted}>회</span>
+        </div>
 
         <label style={S.label}>결제 방식</label>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.5rem' }}>
@@ -141,7 +167,7 @@ export default function EntryEditor({ entry, title, onClose, onSaved }: {
           <button style={S.btn} disabled={saving} onClick={onClose}>닫기</button>
           <button disabled={!canSave} onClick={save}
             style={{ ...S.btn, border: 0, color: 'white', background: canSave ? '#16A34A' : '#d1d5db', cursor: canSave ? 'pointer' : 'default' }}>
-            {saving ? '저장 중...' : !amountOk ? '금액을 입력하세요' : needReceipt ? '카드는 영수증을 첨부하세요' : !changed ? '바뀐 내용이 없습니다' : '수정 저장'}
+            {saving ? '저장 중...' : !amountOk ? '금액을 입력하세요' : count === undefined ? '횟수는 1~99 로 입력하세요' : needReceipt ? '카드는 영수증을 첨부하세요' : !changed ? '바뀐 내용이 없습니다' : '수정 저장'}
           </button>
         </div>
       </div>

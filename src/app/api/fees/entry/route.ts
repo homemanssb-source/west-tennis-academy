@@ -5,6 +5,7 @@ import { requireRole } from '@/lib/authz'
 import { ok, fail } from '@/lib/respond'
 import { logAudit, memberLabel } from '@/lib/feeAudit'
 import { METHOD_LABEL } from '@/lib/feeCalc'
+import { LESSONS_MISSING, lessonsMissing, parseLessons } from '@/lib/lessonCounts'
 
 const BUCKET = 'fee-receipts'
 const MAX_FILE = 4 * 1024 * 1024
@@ -13,6 +14,13 @@ const MAX_RECEIPTS = 5
 
 type One<T> = T | T[] | null | undefined
 const one = <T,>(v: One<T>): T | null => (Array.isArray(v) ? v[0] ?? null : v ?? null)
+
+type DbErr = { message: string; code?: string } | null
+/** 횟수 칸(lessons)까지 읽되, 그 칸을 아직 만들지 않았으면 빼고 읽는다 */
+async function withLessons<R extends { error: DbErr }>(run: (cols: string) => PromiseLike<R>, cols: string): Promise<R> {
+  const r = await run(cols + ', lessons')
+  return lessonsMissing(r.error) ? run(cols) : r
+}
 
 /** 영수증 경로 목록. 예전 기록은 receipt_path 한 장만 있다. */
 function pathsOf(e: { receipt_paths?: string[] | null; receipt_path?: string | null }): string[] {
@@ -57,19 +65,19 @@ export async function GET(req: NextRequest) {
 
   if (sp.get('list')) {
     if (!periodOk) return fail('잘못된 요청입니다')
-    const { data, error } = await supabaseAdmin.from('fee_entries')
-      .select('id, amount, method, receipt_path, receipt_paths, memo, created_at, created_by, created_by_name, member:fee_members(name, coach:fee_coaches(name))')
-      .eq('year', year).eq('month', month).order('created_at', { ascending: false }).limit(2000)
+    const { data, error } = await withLessons(cols => supabaseAdmin.from('fee_entries').select(cols)
+      .eq('year', year).eq('month', month).order('created_at', { ascending: false }).limit(2000),
+      'id, amount, method, receipt_path, receipt_paths, memo, created_at, created_by, created_by_name, member:fee_members(name, coach:fee_coaches(name))')
     if (error) return fail(error.message, 500)
     type Row = {
       id: string; amount: number; method: string; receipt_path: string | null; receipt_paths: string[] | null; memo: string | null; created_at: string
-      created_by: string | null; created_by_name: string | null
+      lessons?: number | null; created_by: string | null; created_by_name: string | null
       member: One<{ name: string; coach: One<{ name: string }> }>
     }
     return ok((data as unknown as Row[]).map(r => {
       const m = one(r.member)
       return {
-        id: r.id, amount: r.amount, method: r.method, memo: r.memo ?? null, created_at: r.created_at,
+        id: r.id, amount: r.amount, method: r.method, memo: r.memo ?? null, lessons: r.lessons ?? null, created_at: r.created_at,
         receipt_count: pathsOf(r).length, member_name: m?.name ?? '', coach_name: one(m?.coach)?.name ?? '',
         created_by_name: r.created_by_name ?? '', is_mine: r.created_by === g.id,
         can_delete: g.role === 'owner' || r.created_by === g.id,
@@ -91,16 +99,24 @@ export async function GET(req: NextRequest) {
   if (!periodOk) return fail('잘못된 요청입니다')
   const [cell, entries] = await Promise.all([
     supabaseAdmin.from('fee_payments').select('amount, mark').eq('member_id', memberId).eq('year', year).eq('month', month).maybeSingle(),
-    supabaseAdmin.from('fee_entries').select('id, amount, method, receipt_path, receipt_paths, memo, created_by, created_by_name, created_at')
+    withLessons(cols => supabaseAdmin.from('fee_entries').select(cols)
       .eq('member_id', memberId).eq('year', year).eq('month', month).order('created_at', { ascending: false }),
+      'id, amount, method, receipt_path, receipt_paths, memo, created_by, created_by_name, created_at'),
   ])
   const err = cell.error ?? entries.error
   if (err) return fail(err.message, 500)
+  type Ent = {
+    id: string; amount: number; method: string; receipt_path: string | null; receipt_paths: string[] | null; memo: string | null
+    lessons?: number | null; created_by: string | null; created_by_name: string | null; created_at: string
+  }
+  const list = (entries.data ?? []) as unknown as Ent[]
   return ok({
     amount: cell.data?.amount ?? 0,
     mark: cell.data?.mark ?? null,
-    entries: (entries.data ?? []).map(e => ({
-      id: e.id, amount: e.amount, method: e.method, memo: e.memo ?? null,
+    // 그 달 수업 횟수: 입력마다 적은 횟수의 합 (하나도 적지 않았으면 null)
+    lessons: list.some(e => e.lessons != null) ? list.reduce((a, e) => a + (e.lessons ?? 0), 0) : null,
+    entries: list.map(e => ({
+      id: e.id, amount: e.amount, method: e.method, memo: e.memo ?? null, lessons: e.lessons ?? null,
       receipt_count: pathsOf(e).length, has_receipt: pathsOf(e).length > 0,
       created_by_name: e.created_by_name, created_at: e.created_at,
       can_delete: g.role === 'owner' || e.created_by === g.id,
@@ -120,7 +136,9 @@ export async function POST(req: NextRequest) {
   const method = String(form.get('method') ?? '')
   const files = form.getAll('receipt').filter((f): f is File => f instanceof File && f.size > 0)
   const memo = String(form.get('memo') ?? '').trim().slice(0, 200) || null
+  const lessons = parseLessons(form.get('lessons'))
 
+  if (lessons === undefined) return fail('수업 횟수는 1~99 사이 숫자로 입력하세요')
   if (!memberId || !Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) return fail('잘못된 요청입니다')
   if (!Number.isInteger(amount) || amount <= 0 || amount > 100_000_000) return fail('금액을 올바르게 입력하세요')
   if (method !== 'card' && method !== 'cash' && method !== 'transfer') return fail('결제 방법이 올바르지 않습니다')
@@ -148,12 +166,12 @@ export async function POST(req: NextRequest) {
 
   const { data: entry, error } = await supabaseAdmin.from('fee_entries')
     .insert({
-      member_id: memberId, year, month, amount, method, memo,
+      member_id: memberId, year, month, amount, method, memo, ...(lessons === null ? {} : { lessons }),
       receipt_path: paths[0] ?? null, receipt_paths: paths.length ? paths : null,
       created_by: g.id, created_by_name: g.name,
     })
     .select('id').single()
-  if (error) { await cleanup(); return fail(error.message, 500) }
+  if (error) { await cleanup(); return fail(lessonsMissing(error) ? LESSONS_MISSING : error.message, 500) }
 
   // 장부 칸에 반영 (기존 금액 + 이번 금액). '중단' 같은 표시는 지운다.
   const { data: cell } = await supabaseAdmin.from('fee_payments').select('amount')
@@ -187,11 +205,22 @@ export async function PATCH(req: NextRequest) {
   const files = form.getAll('receipt').filter((f): f is File => f instanceof File && f.size > 0)
   const memo = String(form.get('memo') ?? '').trim().slice(0, 200) || null
   if (!id) return fail('잘못된 요청입니다')
+  // 횟수: 보내지 않으면 그대로 두고, 빈 값으로 보내면 지운다
+  const lessonsIn = form.has('lessons') ? parseLessons(form.get('lessons')) : undefined
+  if (form.has('lessons') && lessonsIn === undefined) return fail('수업 횟수는 1~99 사이 숫자로 입력하세요')
 
-  const { data: e } = await supabaseAdmin.from('fee_entries')
-    .select('id, member_id, year, month, amount, method, memo, receipt_path, receipt_paths, created_by').eq('id', id).maybeSingle()
+  type Ent = {
+    id: string; member_id: string; year: number; month: number; amount: number; method: string; memo: string | null
+    receipt_path: string | null; receipt_paths: string[] | null; created_by: string | null; lessons?: number | null
+  }
+  const found = await withLessons(cols => supabaseAdmin.from('fee_entries').select(cols).eq('id', id).maybeSingle(),
+    'id, member_id, year, month, amount, method, memo, receipt_path, receipt_paths, created_by')
+  const e = found.data as unknown as Ent | null
   if (!e) return fail('입력 기록을 찾을 수 없습니다', 404)
   if (g.role !== 'owner' && e.created_by !== g.id) return fail('본인이 입력한 것만 수정할 수 있습니다', 403)
+  const oldLessons = e.lessons ?? null
+  const lessons = lessonsIn === undefined ? oldLessons : lessonsIn
+  const lessonsChanged = lessons !== oldLessons
 
   const oldPaths = pathsOf(e)
   if (!Number.isInteger(amount) || amount <= 0 || amount > 100_000_000) return fail('금액을 올바르게 입력하세요')
@@ -212,8 +241,8 @@ export async function PATCH(req: NextRequest) {
   const paths = [...oldPaths, ...added]
 
   const upd = await supabaseAdmin.from('fee_entries')
-    .update({ amount, method, memo, receipt_path: paths[0] ?? null, receipt_paths: paths.length ? paths : null }).eq('id', id)
-  if (upd.error) { await cleanup(); return fail(upd.error.message, 500) }
+    .update({ amount, method, memo, receipt_path: paths[0] ?? null, receipt_paths: paths.length ? paths : null, ...(lessonsChanged ? { lessons } : {}) }).eq('id', id)
+  if (upd.error) { await cleanup(); return fail(lessonsMissing(upd.error) ? LESSONS_MISSING : upd.error.message, 500) }
 
   // 장부 칸은 차액만큼만 조정한다 (같은 달의 다른 입력은 그대로)
   const delta = amount - e.amount
@@ -230,18 +259,18 @@ export async function PATCH(req: NextRequest) {
         )
     if (r.error) {
       await supabaseAdmin.from('fee_entries')
-        .update({ amount: e.amount, method: e.method, memo: e.memo, receipt_path: e.receipt_path, receipt_paths: e.receipt_paths }).eq('id', id)
+        .update({ amount: e.amount, method: e.method, memo: e.memo, receipt_path: e.receipt_path, receipt_paths: e.receipt_paths, ...(lessonsChanged ? { lessons: oldLessons } : {}) }).eq('id', id)
       await cleanup()
       return fail(r.error.message, 500)
     }
   }
 
-  const label = (a: number, m: string, memoText: string | null) =>
-    `${a.toLocaleString('ko-KR')} ${METHOD_LABEL[m] ?? m}${memoText ? ` · ${memoText}` : ''}`
-  if (delta !== 0 || method !== e.method || memo !== (e.memo ?? null) || added.length) {
+  const label = (a: number, m: string, memoText: string | null, n: number | null) =>
+    `${a.toLocaleString('ko-KR')} ${METHOD_LABEL[m] ?? m}${n ? ` · ${n}회` : ''}${memoText ? ` · ${memoText}` : ''}`
+  if (delta !== 0 || method !== e.method || memo !== (e.memo ?? null) || added.length || lessonsChanged) {
     await logAudit(g, { action: 'entry_edit', member_id: e.member_id, ...(await memberLabel(e.member_id)), year: e.year, month: e.month,
-      before: label(e.amount, e.method, e.memo ?? null),
-      after: label(amount, method, memo) + (added.length ? ` · 사진 ${added.length}장 추가` : '') })
+      before: label(e.amount, e.method, e.memo ?? null, oldLessons),
+      after: label(amount, method, memo, lessons) + (added.length ? ` · 사진 ${added.length}장 추가` : '') })
   }
   return ok({ ok: true, total })
 }
