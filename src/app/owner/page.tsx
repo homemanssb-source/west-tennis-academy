@@ -6,7 +6,7 @@ import { recentCancelCount } from '@/lib/feeAudit'
 
 const MENUS = [
   { emoji: '🗓️', label: '주간 시간표', sub: '수업 넣고 빼기 · 결제 여부 · 빈 시간 찾기', href: '/payment/timetable' },
-  { emoji: '✅', label: '그룹 출석부', sub: '그룹 수업 출석 체크 · 월별 출석부', href: '/payment/attendance' },
+  { emoji: '✅', label: '수업 기록', sub: '개인·그룹 수업 체크 · 보강 · 월별 기록', href: '/payment/attendance' },
   { emoji: '🧾', label: '결제 입력', sub: '선생님·회원 검색 → 금액 입력 · 영수증 첨부', href: '/payment/entry' },
   { emoji: '🏖️', label: '예약금 입력', sub: '방학 예약금 넣기 · 목록 확인', href: '/payment/deposits' },
   { emoji: '💰', label: '강사료 장부', sub: '회원결제 표 · 입력내역 · 송금액 · 학원수익', href: '/payment/fees' },

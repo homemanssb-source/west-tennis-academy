@@ -1,14 +1,20 @@
-/** 그룹 출석부 공용 정의. 명단은 시간표에서 나오고, 출석은 날짜별로 따로 적는다. */
+/** 수업 기록(출석부) 공용 정의. 명단은 시간표에서 나오고, 출석은 날짜별로 따로 적는다. */
 
 import { STEP } from './timetable'
 
-/** 그룹 수업 하나: 같은 사람들로 이어진 칸 묶음. names = 그 달에 실제로 나오는 사람(쉬는 회원 빼고 임시 회원 더함) */
-export interface GroupClass { coach_id: string; weekday: number; start_min: number; end_min: number; names: string[] }
-export type AttStatus = 'present' | 'absent'
+/**
+ * 수업 하나: 같은 사람들로 이어진 칸 묶음. names = 그 달에 실제로 나오는 사람(쉬는 회원 빼고 임시 회원 더함)
+ * solo = 혼자 듣는 개인 레슨 (없으면 그룹 수업)
+ */
+export interface GroupClass { coach_id: string; weekday: number; start_min: number; end_min: number; names: string[]; solo?: boolean }
+/** present = 수업함(출석), absent = 결석, off = 수업 없음(취소·휴강·결제에서 뺀 날). 횟수는 present 만 센다 */
+export type AttStatus = 'present' | 'absent' | 'off'
+export const ATT_STATUSES: AttStatus[] = ['present', 'absent', 'off']
 /** 보강이 대신하는 수업: 그 학생이 원래 듣기로 돼 있던 날짜·수업 */
 export interface MakeupSrc { date: string; coach_id: string; start_min: number }
 interface MakeupCols { makeup_date: string | null; makeup_coach_id: string | null; makeup_start_min: number | null }
-export interface AttRecord extends MakeupCols { date: string; coach_id: string; start_min: number; name: string; status: AttStatus; is_guest: boolean }
+export interface AttRecord extends MakeupCols { date: string; coach_id: string; start_min: number; name: string; status: AttStatus; is_guest: boolean; memo?: string | null }
+export const MEMO_MAX = 200
 /** 그날 자기 반이 아닌 수업에 가서 출석한 기록 (어느 수업으로 갔는지) */
 export interface AttMove extends MakeupCols { date: string; name: string; coach_id: string; start_min: number; coach_name: string }
 
@@ -16,10 +22,10 @@ interface SlotLike { coach_id: string; weekday: number; start_min: number; names
 interface LeaveLike { coach_id: string; weekday: number; start_min: number; end_min: number; name: string; sub_names: string[] }
 
 /**
- * 그 달의 시간표 칸과 휴원에서 그룹 수업만 골라낸다.
- * 원래 적힌 이름이나 실제로 나오는 사람이 2명 이상인 칸이 그룹이고, 같은 사람들로 이어진 칸은 수업 하나로 묶는다.
+ * 그 달의 시간표 칸과 휴원에서 수업을 골라낸다. 같은 사람들로 이어진 칸은 수업 하나로 묶는다.
+ * 원래 적힌 이름이나 실제로 나오는 사람이 2명 이상인 칸이 그룹이고, 한 명뿐이면 개인 레슨(solo)이다.
  */
-export function groupClasses(slots: SlotLike[], leaves: LeaveLike[]): GroupClass[] {
+export function lessonClasses(slots: SlotLike[], leaves: LeaveLike[]): GroupClass[] {
   type Cell = { base: string[]; gone: string[]; temps: string[] }
   const days = new Map<string, Map<number, Cell>>()
   const cellOf = (coachId: string, weekday: number, min: number) => {
@@ -39,23 +45,26 @@ export function groupClasses(slots: SlotLike[], leaves: LeaveLike[]): GroupClass
     }
   }
 
-  const out: GroupClass[] = []
+  const out: (GroupClass & { sig: string })[] = []
   for (const [dk, day] of days) {
     const [coach_id, wd] = dk.split('|')
     let open: (GroupClass & { sig: string }) | null = null
     for (const min of Array.from(day.keys()).sort((a, b) => a - b)) {
       const cell = day.get(min)!
       const show = Array.from(new Set([...cell.base.filter(n => !cell.gone.includes(n)), ...cell.temps]))
-      const isGroup = show.length > 0 && (show.length >= 2 || cell.base.length >= 2)
+      if (show.length === 0) { open = null; continue }
+      const solo = show.length < 2 && cell.base.length < 2
       const sig = show.join('|')
-      if (open && isGroup && open.end_min === min && open.sig === sig) { open.end_min = min + STEP; continue }
-      open = isGroup ? { coach_id, weekday: Number(wd), start_min: min, end_min: min + STEP, names: show, sig } : null
-      if (open) out.push(open)
+      if (open && open.end_min === min && open.sig === sig && !!open.solo === solo) { open.end_min = min + STEP; continue }
+      open = { coach_id, weekday: Number(wd), start_min: min, end_min: min + STEP, names: show, sig, ...(solo ? { solo } : {}) }
+      out.push(open)
     }
   }
-  return out.map(c => ({ coach_id: c.coach_id, weekday: c.weekday, start_min: c.start_min, end_min: c.end_min, names: c.names }))
+  return out.map((c): GroupClass => ({ coach_id: c.coach_id, weekday: c.weekday, start_min: c.start_min, end_min: c.end_min, names: c.names, ...(c.solo ? { solo: true } : {}) }))
     .sort((a, b) => a.weekday - b.weekday || a.start_min - b.start_min)
 }
+/** 그 달의 그룹 수업만 */
+export const groupClasses = (slots: SlotLike[], leaves: LeaveLike[]) => lessonClasses(slots, leaves).filter(c => !c.solo)
 
 /** 한국 시간 기준 오늘 날짜 (서버 시간대와 상관없이) */
 export const kstToday = () => new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10)

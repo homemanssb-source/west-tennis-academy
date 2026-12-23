@@ -69,7 +69,7 @@ const hoursKey = (coachId: string, weekday: number) => `${coachId}|${weekday}`
 
 const PAY_LABEL: Record<PayState, string> = { paid: '결제 완료', unpaid: '미결제', unknown: '장부에 없음' }
 const COUNT_TITLE = (c: LessonCount) => c.done === null ? `이달 ${c.total}회 결제`
-  : `출석 ${c.done}회 / 결제 ${c.total}회` + (c.level === 'over' ? ' · 횟수 초과' : c.level === 'last' ? (c.done === c.total ? ' · 횟수를 다 썼습니다' : ' · 1회 남음') : '')
+  : `수업 ${c.done}회 / 결제 ${c.total}회` + (c.level === 'over' ? ' · 횟수 초과' : c.level === 'last' ? (c.done === c.total ? ' · 횟수를 다 썼습니다' : ' · 1회 남음') : '')
 /** 이름 옆에 붙는 횟수 표시 */
 const CountBadge = ({ c }: { c: LessonCount | null }) => c && <span className={'tt-cnt ' + c.level} title={COUNT_TITLE(c)}>{c.text}</span>
 
@@ -205,12 +205,12 @@ export default function TimetableApp({ home, canEdit, solo = false }: { home: st
     WEEKDAYS.flatMap((_, wd) => SLOT_MINS.flatMap(m => cell(coach.id, wd, m)?.show ?? []))
       .filter(n => lookup(coach.id, n) === 'unpaid'),
   ))
-  // 선택한 강사 회원 중 횟수가 1회 이하로 남았거나 넘긴 사람 (출석부를 쓰는 수업만 알 수 있다)
+  // 선택한 강사 회원 중 횟수가 1회 이하로 남았거나 넘긴 사람 (수업 기록을 적은 회원만 알 수 있다)
   const ending = new Map<string, LessonCount>()
   for (let wd = 0; wd < WEEKDAYS.length; wd++) for (const m of SLOT_MINS) {
     const c = cell(coach.id, wd, m)
     for (const n of c?.show ?? []) {
-      const k = lessonOf(coach.id, n, c!.show.length >= 2 || c!.base.length >= 2)
+      const k = lessonOf(coach.id, n)
       if (k && k.level !== 'ok') ending.set(n, k)
     }
   }
@@ -227,7 +227,7 @@ export default function TimetableApp({ home, canEdit, solo = false }: { home: st
       <span><i className="dot unpaid" />미결제</span>
       <span><i className="dot unknown" />장부에 없음</span>
       <span><i className="dot away" />휴원 자리</span>
-      <span><span className="tt-cnt ok" style={{ marginLeft: 0, marginRight: 5, background: '#e5e7eb' }}>3/8</span>출석/결제 횟수</span>
+      <span><span className="tt-cnt ok" style={{ marginLeft: 0, marginRight: 5, background: '#e5e7eb' }}>3/8</span>수업/결제 횟수</span>
     </div>
   )
   const coachPills = (
@@ -265,7 +265,7 @@ export default function TimetableApp({ home, canEdit, solo = false }: { home: st
                       const note = c.leaves.length === 0 ? '' : c.show.length ? `↩ ${awayNames(c)} ${returnLabel(c.leaves[0])}` : returnLabel(c.leaves[0])
                       const text = cont ? (second ? note : '') : single && note && c.show.length ? `${main} ${note}` : main
                       // 혼자 듣는 칸은 이름 옆에 횟수를 붙인다 (여러 명인 칸은 눌러서 본다)
-                      const count = !cont && c.show.length === 1 ? lessonOf(coach.id, c.show[0], c.base.length >= 2) : null
+                      const count = !cont && c.show.length === 1 ? lessonOf(coach.id, c.show[0]) : null
                       return (
                         <td key={wd} title={cellTitle(c)} onClick={() => openCell(coach.id, wd, min)}
                           className={'on ' + (c.show.length ? stateOf(coach.id, c.show) : 'away') + (c.leaves.length ? ' lv' : '') + (cont ? ' cont' : '') + (second ? ' note' : '')}>
@@ -298,7 +298,7 @@ export default function TimetableApp({ home, canEdit, solo = false }: { home: st
           </div>
           <p className="tt-hint">
             칸 색으로 그 달 결제 여부를 보여 줍니다(금액은 표시하지 않습니다). 칸을 누르면 이름과 결제 여부를 볼 수 있고, 여러 명이 든 칸은 한 명이라도 미결제면 빨갛게 보입니다.
-            {' '}이름 옆 숫자는 결제할 때 적은 이달 수업 횟수이고, 출석부를 쓰는 그룹 수업은 &quot;출석/횟수&quot;로 보입니다(1회 이하로 남으면 주황, 넘기면 빨강). 여러 명인 칸은 눌러서 한 명씩 볼 수 있습니다.
+            {' '}이름 옆 숫자는 결제할 때 적은 이달 수업 횟수이고, 수업 기록을 적은 회원은 &quot;수업한 횟수/결제 횟수&quot;로 보입니다(1회 이하로 남으면 주황, 넘기면 빨강). 여러 명인 칸은 눌러서 한 명씩 볼 수 있습니다.
             {' '}노란 줄이 있는 칸은 원래 회원이 쉬는 자리이고, 돌아오는 달이 되면 원래 회원이 다시 나타나고 임시 회원은 빠집니다.
             {canEdit ? ' 빈 칸을 누르면 수업을 넣을 수 있습니다. 넣거나 뺀 수업은 지금 보고 있는 달부터 적용되고, 이전 달 시간표에는 나타나지 않습니다. 한 칸은 20분이며 회색 칸은 근무시간 밖입니다.' : ''}
           </p>
@@ -409,7 +409,7 @@ export default function TimetableApp({ home, canEdit, solo = false }: { home: st
           viewYm={viewYm}
           leaveOps={leaveOps(target)}
           stateOf={n => lookup(target.coachId, n)}
-          countOf={n => lessonOf(target.coachId, n, target.names.length >= 2)}
+          countOf={n => lessonOf(target.coachId, n)}
           onClose={() => setTarget(null)}
           onSave={(cells) => { saveCells(target.coachId, target.weekday, cells); setTarget(null) }}
         />

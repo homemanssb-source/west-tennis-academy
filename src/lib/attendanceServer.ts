@@ -1,13 +1,15 @@
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { fail } from './respond'
-import { Enrollment, GroupClass, GroupTime, MakeupSrc, dateStr, daysIn, groupClasses, parseDate, rosterOn, weekdayOf, withGroupTimes } from './attendance'
+import { Enrollment, GroupClass, GroupTime, MakeupSrc, dateStr, daysIn, lessonClasses, parseDate, rosterOn, weekdayOf, withGroupTimes } from './attendance'
 
 const MISSING = '출석부를 쓰려면 Supabase 에서 db/migration_attendance.sql 을 먼저(다시) 실행해야 합니다'
 /** 출석부 테이블을 아직 만들지 않았으면 무엇을 해야 하는지 알려 준다 */
 export const dbFail = (e: { message: string; code?: string }) => fail(
   e.code === '42P01' || e.code === 'PGRST205' ? MISSING
     // 나중에 더한 칸(보강 연결)이 없을 때
+    // "수업 없음" 표시를 아직 허용하지 않았을 때
+    : e.code === '23514' ? '“수업 없음”을 적으려면 Supabase 에서 db/migration_lesson_log.sql 을 먼저 실행해야 합니다'
     : e.code === '42703' || e.code === 'PGRST204' ? '출석부를 쓰려면 Supabase 에서 db/migration_attendance_groups.sql 을 먼저(다시) 실행해야 합니다'
       : e.message, 500)
 
@@ -18,8 +20,9 @@ export const GROUPS_MISSING = '그룹 수업을 만들려면 Supabase 에서 db/
 /**
  * 그 달의 그룹 수업(모든 강사): 시간표에서 2명 이상인 칸 + 직접 만든 그룹 수업 시간.
  * 휴원·그룹 수업 테이블이 아직 없으면 그것 없이 계산한다.
+ * solo 를 켜면 혼자 듣는 개인 레슨도 함께 준다 (같은 강사·요일·시각에 그룹 수업이 있으면 그룹이 먼저다).
  */
-export async function loadClasses(year: number, month: number) {
+export async function loadClasses(year: number, month: number, opt: { solo?: boolean } = {}) {
   const ym = year * 12 + month
   const [slots, leaves, times] = await Promise.all([
     supabaseAdmin.from('tt_slots').select('coach_id, weekday, start_min, names')
@@ -30,7 +33,12 @@ export async function loadClasses(year: number, month: number) {
   ])
   if (slots.error) return { error: slots.error }
   const groupTimes = times.error ? [] : times.data as GroupTime[]
-  return { classes: withGroupTimes(groupClasses(slots.data ?? [], leaves.error ? [] : leaves.data ?? []), groupTimes), groupTimes }
+  const all = lessonClasses(slots.data ?? [], leaves.error ? [] : leaves.data ?? [])
+  const groups = withGroupTimes(all.filter(c => !c.solo), groupTimes)
+  if (!opt.solo) return { classes: groups, groupTimes }
+  const taken = new Set(groups.map(c => `${c.coach_id}|${c.weekday}|${c.start_min}`))
+  const solos = all.filter(c => c.solo && !taken.has(`${c.coach_id}|${c.weekday}|${c.start_min}`))
+  return { classes: [...groups, ...solos].sort((a, b) => a.weekday - b.weekday || a.start_min - b.start_min), groupTimes }
 }
 
 /** from ~ to(둘 다 포함) 사이에 하루라도 걸치는 기간 등록 (모든 강사) */

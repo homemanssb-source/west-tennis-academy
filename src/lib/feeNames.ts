@@ -67,11 +67,11 @@ export function makePayLookup(people: LedgerPerson[]) {
   }
 }
 
-/** 한 사람의 그 달 수업 횟수 표시. total = 결제 때 적은 횟수, done = 출석부에 적힌 출석 수(출석부를 쓰는 수업만) */
+/** 한 사람의 그 달 수업 횟수 표시. total = 결제 때 적은 횟수, done = 수업 기록에 적힌 수업 수(기록이 하나도 없으면 null) */
 export interface LessonCount { total: number; done: number | null; text: string; level: 'ok' | 'last' | 'over' }
 /**
  * 강사·이름으로 그 달 수업 횟수를 찾는 함수를 만든다. 결제 때 횟수를 적지 않았으면 null.
- * attended = 출석부의 이름별 출석 수. tracked(그룹 수업이라 출석을 적는 자리)면 출석이 0 이어도 "0/8" 로 보여 준다.
+ * attended = 수업 기록의 이름별 수업 수. 기록이 하나도 없는 사람은 횟수만("8회") 보여 준다 — 수업 기록을 쓰지 않는 강사도 있다.
  */
 export function makeLessonLookup(people: LedgerPerson[], attended: { coach_id: string; name: string; count: number }[]) {
   const find = makeLedgerLookup(people)
@@ -80,12 +80,12 @@ export function makeLessonLookup(people: LedgerPerson[], attended: { coach_id: s
     const k = `${a.coach_id}|${normName(a.name)}`
     done.set(k, (done.get(k) ?? 0) + a.count)
   }
-  return (coachId: string, name: string, tracked = false): LessonCount | null => {
+  return (coachId: string, name: string): LessonCount | null => {
     const withCount = find(coachId, name).filter(h => h.lessons != null)
     if (withCount.length === 0) return null
     const total = withCount.reduce((a, h) => a + (h.lessons ?? 0), 0)
     const n = done.get(`${coachId}|${normName(name)}`) ?? 0
-    if (n === 0 && !tracked) return { total, done: null, text: `${total}회`, level: 'ok' }
+    if (n === 0) return { total, done: null, text: `${total}회`, level: 'ok' }
     // 남은 횟수가 1회 이하면 재등록 안내할 때, 넘겼으면 초과
     return { total, done: n, text: `${n}/${total}`, level: n > total ? 'over' : total - n <= 1 ? 'last' : 'ok' }
   }

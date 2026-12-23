@@ -9,7 +9,7 @@ export default async function CoachHomePage() {
 
   const menus = [
     { emoji: '🗓️', label: '내 주간 시간표', sub: '내 수업 시간표 · 회원 결제 여부', href: '/coach/timetable' },
-    { emoji: '✅', label: '그룹 출석부', sub: '내 그룹 수업 출석 체크 · 월별 출석부', href: '/coach/attendance' },
+    { emoji: '✅', label: '수업 기록', sub: '개인·그룹 수업 체크 · 보강 · 월별 기록', href: '/coach/attendance' },
     { emoji: '📋', label: '결제자 목록', sub: '이번 달 결제한 내 회원과 금액', href: '/coach/payers' },
     { emoji: '🔑', label: 'PIN 변경', sub: '내 로그인 PIN 바꾸기', href: '/coach/pin-change' },
   ]

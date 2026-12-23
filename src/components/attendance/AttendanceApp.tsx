@@ -4,19 +4,26 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { WEEKDAYS, TtCoach, hhmm } from '@/lib/timetable'
 import {
-  AttMove, AttRecord, AttStatus, Enrollment, GroupClass, GroupTime, MakeupSrc,
+  AttMove, AttRecord, AttStatus, Enrollment, GroupClass, GroupTime, MakeupSrc, MEMO_MAX,
   addDays, classKey, dateOf, dateStr, daysIn, enrolledOn, parseDate, recKey, rosterOn, shortDate, weekdayOf,
 } from '@/lib/attendance'
+import { LedgerPerson, makeLessonLookup } from '@/lib/feeNames'
 import { cacheGet, cacheSet } from '@/lib/screenCache'
 
 type RecMap = Record<string, AttRecord>
 interface Data { coaches: TtCoach[]; classes: GroupClass[]; enrollments: Enrollment[]; canManage: boolean; records: RecMap; moves: AttMove[]
   groupTimes: GroupTime[]; kioskPath: string | null
+  /** 결제할 때 적은 이달 수업 횟수 */
+  lessons: LedgerPerson[]
 }
 /** makeup: 다른 반에서 온 아이가 어느 날 수업 대신 온 것인지 (안 주면 서버가 같은 날 자기 수업으로 저절로 잇는다) */
 type Mark = { name: string; status: AttStatus | null; makeup?: MakeupSrc | null }
-/** 보강으로 대신할 수 있는 수업 하나. state: 결석으로 적힘 / 아직 체크 안 함 / 아직 오지 않은 날 */
-type Source = MakeupSrc & { state: 'absent' | 'none' | 'future' }
+/** 보강으로 대신할 수 있는 수업 하나. state: 결석으로 적힘 / 수업 없음으로 적힘 / 아직 체크 안 함 / 아직 오지 않은 날 */
+type Source = MakeupSrc & { state: 'absent' | 'off' | 'none' | 'future' }
+const MARK: Record<AttStatus, string> = { present: '○', absent: '×', off: '−' }
+const STATUS_LABEL: Record<AttStatus, string> = { present: '수업함', absent: '결석', off: '수업 없음' }
+const SRC_STATE: Record<Source['state'], string> = { absent: '결석', off: '수업 없음', none: '체크 안 함', future: '아직 안 온 날' }
+const byKo = (a: string, b: string) => a.localeCompare(b, 'ko')
 type View = 'day' | 'month' | 'manage'
 
 async function api(url: string, method: string, body?: unknown) {
@@ -32,12 +39,12 @@ async function api(url: string, method: string, body?: unknown) {
 
 const timeLabel = (c: { start_min: number; end_min: number }) => `${hhmm(c.start_min)}~${hhmm(c.end_min)}`
 
-/** 그룹 수업 출석부. 강사는 자기 수업만, 운영자·결제담당은 모든 강사의 수업이 내려온다. */
+/** 수업 기록(개인 레슨·그룹 수업 출석). 강사는 자기 수업만, 운영자·결제담당은 모든 강사의 수업이 내려온다. */
 export default function AttendanceApp({ home, today }: { home: string; today: string }) {
   const [date, setDate] = useState(today)
   const [view, setView] = useState<View>('day')
   const { year, month } = parseDate(date)!
-  const ymKey = `att:${home}:${year}-${month}`
+  const ymKey = `att2:${home}:${year}-${month}`   // att2: 개인 레슨·결제 횟수가 더해진 뒤의 모양
   const [loaded, setLoaded] = useState<{ key: string; value: Data } | null>(null)
   const [error, setError] = useState('')
   const [tick, setTick] = useState(0)
@@ -52,7 +59,8 @@ export default function AttendanceApp({ home, today }: { home: string; today: st
         if (!alive || edits.current !== editsAtStart) return
         const records: RecMap = {}
         for (const r of d.records as AttRecord[]) records[recKey(r.date, r.coach_id, r.start_min, r.name)] = r
-        const value: Data = { coaches: d.coaches, classes: d.classes, enrollments: d.enrollments ?? [], canManage: !!d.can_manage, records, moves: d.moves, groupTimes: d.group_times ?? [], kioskPath: d.kiosk_path ?? null }
+        const value: Data = { coaches: d.coaches, classes: d.classes, enrollments: d.enrollments ?? [], canManage: !!d.can_manage, records, moves: d.moves, groupTimes: d.group_times ?? [], kioskPath: d.kiosk_path ?? null,
+          lessons: ((d.lessons ?? []) as { coach_id: string; name: string; lessons: number }[]).map(m => ({ ...m, paid: true })) }
         setError('')
         setLoaded({ key: ymKey, value })
       })
@@ -101,7 +109,7 @@ export default function AttendanceApp({ home, today }: { home: string; today: st
         if (r?.status === 'present') continue
         const src = { date: sd, coach_id: o.coach_id, start_min: o.start_min }
         if (moves.some(m => m.name === name && linkedTo(m, src) && !(m.date === d && m.coach_id === c.coach_id && m.start_min === c.start_min))) continue
-        out.push({ ...src, state: r ? 'absent' : sd > today ? 'future' : 'none' })
+        out.push({ ...src, state: r ? (r.status === 'off' ? 'off' : 'absent') : sd > today ? 'future' : 'none' })
       }
     }
     return out
@@ -121,6 +129,7 @@ export default function AttendanceApp({ home, today }: { home: string; today: st
           records[k] = {
             date: d, coach_id: c.coach_id, start_min: c.start_min, name: m.name, status: m.status, is_guest: !rosterOn(c, d, base.enrollments).includes(m.name),
             makeup_date: m.makeup?.date ?? null, makeup_coach_id: m.makeup?.coach_id ?? null, makeup_start_min: m.makeup?.start_min ?? null,
+            memo: base.records[k]?.memo ?? null,
           }
         }
       }
@@ -133,10 +142,23 @@ export default function AttendanceApp({ home, today }: { home: string; today: st
       .catch(e => { alert((e as Error).message); setTick(t => t + 1) })
   }
 
+  /** 이미 적힌 기록에 메모를 적거나(빈 글이면) 지운다 */
+  const saveMemo = (c: GroupClass, d: string, name: string, memo: string) => {
+    const k = recKey(d, c.coach_id, c.start_min, name)
+    edits.current++
+    setLoaded(prev => {
+      const base = prev?.key === ymKey ? prev.value : data
+      if (!base?.records[k]) return prev
+      return { key: ymKey, value: { ...base, records: { ...base.records, [k]: { ...base.records[k], memo: memo || null } } } }
+    })
+    api('/api/attendance', 'PUT', { date: d, coach_id: c.coach_id, start_min: c.start_min, marks: [{ name, memo }] })
+      .catch(e => { alert((e as Error).message); setTick(t => t + 1) })
+  }
+
   const body = () => {
     if (!data) return error ? <div className="at-error">{error}</div> : <div className="at-empty">불러오는 중…</div>
     if (view === 'day') {
-      return <DayView data={data} date={date} today={today} setDate={setDate} save={save} movedTo={movedTo} moveLabel={moveLabel} sources={sources}
+      return <DayView data={data} date={date} today={today} setDate={setDate} save={save} saveMemo={saveMemo} movedTo={movedTo} moveLabel={moveLabel} sources={sources}
         coachName={coachName} manyCoaches={manyCoaches} />
     }
     if (view === 'manage' && data.canManage) {
@@ -157,12 +179,12 @@ export default function AttendanceApp({ home, today }: { home: string; today: st
       <style>{CSS}</style>
       <div className="at-top">
         <Link href={home} className="at-back">‹</Link>
-        <h1>그룹 출석부</h1>
+        <h1>수업 기록</h1>
       </div>
       <div className="at-tabs">
-        <button className={view === 'day' ? 'on' : ''} onClick={() => setView('day')}>출석 체크</button>
-        <button className={view === 'month' ? 'on' : ''} onClick={() => setView('month')}>월별 출석부</button>
-        {data?.canManage && <button className={view === 'manage' ? 'on' : ''} onClick={() => setView('manage')}>학생 넣기·기간</button>}
+        <button className={view === 'day' ? 'on' : ''} onClick={() => setView('day')}>수업 체크</button>
+        <button className={view === 'month' ? 'on' : ''} onClick={() => setView('month')}>월별 기록</button>
+        {data?.canManage && <button className={view === 'manage' ? 'on' : ''} onClick={() => setView('manage')}>그룹 학생 넣기·기간</button>}
       </div>
       <div className="at-body">
         {data && error && <div className="at-error" style={{ marginBottom: '0.75rem' }}>{error}</div>}
@@ -178,190 +200,336 @@ interface Shared {
   coachName: Map<string, string>; manyCoaches: boolean
 }
 
-function DayView({ data, date, today, setDate, save, movedTo, moveLabel, sources, coachName, manyCoaches }: Shared & {
+function DayView({ data, date, today, setDate, save, saveMemo, movedTo, moveLabel, sources, coachName, manyCoaches }: Shared & {
   date: string; setDate: (d: string) => void
   save: (c: GroupClass, d: string, marks: Mark[]) => void
+  saveMemo: (c: GroupClass, d: string, name: string, memo: string) => void
   moveLabel: (m: AttMove, d: string) => string
   sources: (c: GroupClass, d: string, name: string) => Source[]
 }) {
+  const [memoMode, setMemoMode] = useState(false)   // 켜면 이름을 눌렀을 때 체크 대신 메모를 적는다
   const { year, month, day } = parseDate(date)!
   const wd = weekdayOf(year, month, day)
+  const future = date > today   // 아직 오지 않은 날: "수업 없음"만 미리 적는다
   const [adding, setAdding] = useState('')   // "다른 반 아이" 고르는 창이 열린 수업
   const [q, setQ] = useState('')
-  const [picking, setPicking] = useState('')   // 대신할 날짜를 고르는 중인 아이 (수업|이름)
-  const classes = data.classes.filter(c => c.weekday === wd)
-  const groupDays = new Set(data.classes.map(c => c.weekday))
+  const [picking, setPicking] = useState('')   // 대신할 날짜를 고르는 중인 회원 (수업|이름)
+  const [extra, setExtra] = useState<{ coach_id: string; time: string; name: string } | null>(null)   // 추가 수업 적는 창
+  const scheduled = data.classes.filter(c => c.weekday === wd)
+  const dayRecs = Object.values(data.records).filter(r => r.date === date)
+  // 시간표에 없는 시각에 적힌 기록 = 그날만 따로 한 추가 수업
+  const extras: GroupClass[] = []
+  for (const r of dayRecs) {
+    if ([...scheduled, ...extras].some(c => c.coach_id === r.coach_id && c.start_min === r.start_min)) continue
+    extras.push({ coach_id: r.coach_id, weekday: wd, start_min: r.start_min, end_min: r.start_min, names: [] })
+  }
+  const coachOrder = new Map(data.coaches.map((c, i) => [c.id, i]))
+  const cards = [...scheduled.filter(c => !c.solo), ...extras]
+    .sort((a, b) => a.start_min - b.start_min || (coachOrder.get(a.coach_id) ?? 0) - (coachOrder.get(b.coach_id) ?? 0))
+  const solos = scheduled.filter(c => c.solo)
+  const lessonDays = new Set(data.classes.map(c => c.weekday))
+  const reset = () => { setAdding(''); setQ(''); setPicking(''); setExtra(null) }
 
-  /** 그룹 수업이 있는 가장 가까운 날로 옮긴다 (없으면 하루씩) */
+  /** 수업이 있는 가장 가까운 날로 옮긴다 (없으면 하루씩) */
   const step = (dir: 1 | -1) => {
     let d = date
     for (let i = 0; i < 7; i++) {
       d = addDays(d, dir)
       const p = parseDate(d)!
-      if (groupDays.size === 0 || groupDays.has(weekdayOf(p.year, p.month, p.day))) break
+      if (lessonDays.size === 0 || lessonDays.has(weekdayOf(p.year, p.month, p.day))) break
     }
-    if (d > today) d = today
-    setAdding(''); setQ('')
+    reset()
     setDate(d)
   }
+
+  /** 그 수업의 오늘 명단·기록 */
+  const look = (c: GroupClass) => {
+    const key = classKey(c)
+    const names = rosterOn(c, date, data.enrollments)   // 시간표 명단 + 그 날 기간 등록된 학생
+    const rec = (name: string) => data.records[recKey(date, c.coach_id, c.start_min, name)]
+    const guests = dayRecs.filter(r => r.coach_id === c.coach_id && r.start_min === c.start_min && !names.includes(r.name))
+      .map(r => r.name).sort(byKo)
+    const unchecked = names.filter(n => !rec(n) && !movedTo(c, date, n))
+    return { key, names, rec, guests, unchecked, present: names.filter(n => rec(n)?.status === 'present').length + guests.length }
+  }
+  type Look = ReturnType<typeof look>
+  const srcLabel = (x: MakeupSrc) => {
+    const p = parseDate(x.date)!
+    return `${x.date === date ? '오늘' : `${shortDate(x.date)}(${WEEKDAYS[weekdayOf(p.year, p.month, p.day)]})`} ${hhmm(x.start_min)}${manyCoaches ? ' ' + (coachName.get(x.coach_id) ?? '') : ''}`
+  }
+  /** 누를 때마다 수업함 → 결석 → 수업 없음 → 체크 안 함. 아직 오지 않은 날은 수업 없음 ↔ 체크 안 함 */
+  const cycle = (c: GroupClass, name: string, s: AttStatus | undefined) => {
+    const next = future ? (s ? null : 'off') : !s ? 'present' : s === 'present' ? 'absent' : s === 'absent' ? 'off' : null
+    const memo = data.records[recKey(date, c.coach_id, c.start_min, name)]?.memo
+    if (next === null && memo && !confirm(`${name} — 체크를 지우면 메모(“${memo}”)도 함께 지워집니다. 지울까요?`)) return
+    save(c, date, [{ name, status: next }])
+  }
+  /** 메모 적기: 이미 체크한 기록에만 적을 수 있다 */
+  const editMemo = (c: GroupClass, name: string) => {
+    const r = data.records[recKey(date, c.coach_id, c.start_min, name)]
+    if (!r) { alert('먼저 수업함·결석·수업 없음 중 하나로 체크한 뒤 메모를 적어 주세요.'); return }
+    const t = prompt(`${name} ${hhmm(c.start_min)} (${STATUS_LABEL[r.status]}) 메모 — 비우면 지워집니다`, r.memo ?? '')
+    if (t === null) return
+    if (t.trim().length > MEMO_MAX) { alert(`메모는 ${MEMO_MAX}자까지 적을 수 있습니다`); return }
+    saveMemo(c, date, name, t.trim())
+  }
+  // 오늘 자기 수업이 있으면 그 수업 대신(시간만 옮겨 옴). 없으면 넣은 뒤 어느 날 수업 대신인지 고르게 한다.
+  const addGuest = (c: GroupClass, name: string) => {
+    const today1 = sources(c, date, name).find(x => x.date === date)
+    save(c, date, [today1 ? { name, status: 'present', makeup: { date: today1.date, coach_id: today1.coach_id, start_min: today1.start_min } } : { name, status: 'present' }])
+    setQ(''); setAdding('')
+    setPicking(today1 ? '' : `${classKey(c)}|${name}`)
+  }
+
+  const chips = (c: GroupClass, v: Look) => {
+    const until = new Map(enrolledOn(c, date, data.enrollments).map(e => [e.name, e.until_date]))
+    const loose = !!c.solo || extras.includes(c)   // 보강 연결이 없어도 되는 자리 (개인 레슨 시간·추가 수업)
+    return [
+      ...v.names.map(n => {
+        const s = v.rec(n)?.status
+        // 결석·수업 없음으로 적혔어도 다른 날 보강으로 메웠으면 보강으로 보여 준다
+        const mv = s === 'present' ? undefined : movedTo(c, date, n)
+        const sub = [c.solo ? timeLabel(c) : '', mv ? moveLabel(mv, date) : s === 'off' ? '수업 없음' : until.get(n) ? `${shortDate(until.get(n)!)}까지` : '']
+          .filter(Boolean).join(' · ')
+        return (
+          <button key={v.key + '|' + n} className={'at-chip ' + (mv ? 'moved' : s ?? 'none')} onClick={() => memoMode ? editMemo(c, n) : cycle(c, n, s)}>
+            <span className="mark">{mv ? (mv.date === date ? '→' : '보') : s ? MARK[s] : ''}</span>
+            <span className="nm">{n}</span>
+            {sub && <span className="sub">{sub}</span>}
+            {v.rec(n)?.memo && <span className="memo">✎ {v.rec(n)!.memo}</span>}
+          </button>
+        )
+      }),
+      ...v.guests.map(n => {
+        const r = v.rec(n)
+        return (
+          <button key={v.key + '|g|' + n} className={'at-chip guest' + (r?.makeup_date || loose ? '' : ' warn')}
+            onClick={() => { if (memoMode) { editMemo(c, n); return } setAdding(''); setPicking(picking === `${v.key}|${n}` ? '' : `${v.key}|${n}`) }}>
+            <span className="mark">○</span>
+            <span className="nm">{n}</span>
+            <span className="sub">{c.solo ? hhmm(c.start_min) + ' · ' : ''}{r?.makeup_date
+              ? `${srcLabel({ date: r.makeup_date, coach_id: r.makeup_coach_id ?? '', start_min: r.makeup_start_min ?? 0 })} 수업 대신`
+              : loose ? '추가 수업 · 눌러서 보강 연결' : '⚠ 대신할 날짜 고르기'}</span>
+            {r?.memo && <span className="memo">✎ {r.memo}</span>}
+          </button>
+        )
+      }),
+    ]
+  }
+
+  /** 명단에 없는 회원을 눌렀을 때: 어느 날 수업 대신인지 고르거나 뺀다 */
+  const pickPanel = (c: GroupClass, v: Look) => {
+    const name = picking.startsWith(v.key + '|') ? picking.slice(v.key.length + 1) : ''
+    if (!name || !v.guests.includes(name)) return null
+    const r = v.rec(name)
+    const list = sources(c, date, name)
+    return (
+      <div key={'pick' + v.key} className="at-add">
+        <b className="at-pick-title">{name} — 어느 날 수업 대신 한 건가요?</b>
+        <div className="at-cands">
+          {list.map(x => {
+            const on = r?.makeup_date === x.date && r.makeup_coach_id === x.coach_id && r.makeup_start_min === x.start_min
+            return (
+              <button key={x.date + classKey(x)} className={'at-cand' + (on ? ' on' : '')}
+                onClick={() => { save(c, date, [{ name, status: 'present', makeup: { date: x.date, coach_id: x.coach_id, start_min: x.start_min } }]); setPicking('') }}>
+                {srcLabel(x)}<small>{on ? '선택됨' : SRC_STATE[x.state]}</small>
+              </button>
+            )
+          })}
+          {list.length === 0 && <span className="at-none">이 달에 대신할 수 있는 수업이 없습니다. 연결하지 않아도 수업한 횟수에는 들어갑니다.</span>}
+        </div>
+        <div className="at-actions">
+          {r?.makeup_date && <button className="at-pill" onClick={() => { save(c, date, [{ name, status: 'present', makeup: null }]); setPicking('') }}>연결 풀기</button>}
+          <button className="at-del" style={{ marginLeft: 0 }} onClick={() => { if (confirm(`${name} — 이 수업 기록을 지울까요?`)) { save(c, date, [{ name, status: null }]); setPicking('') } }}>이 수업에서 빼기</button>
+          <button className="at-pill" onClick={() => setPicking('')}>닫기</button>
+        </div>
+      </div>
+    )
+  }
+
+  /** 다른 반 아이 고르는 창 */
+  const addPanel = (c: GroupClass, v: Look) => {
+    // 후보: 내가 볼 수 있는 수업의 회원들 중 이 반 명단·오늘 추가분에 없는 사람
+    const where = new Map<string, string[]>()
+    for (const o of data.classes) {
+      for (const n of o.names) {
+        if (v.names.includes(n) || v.guests.includes(n)) continue
+        const label = `${WEEKDAYS[o.weekday]} ${hhmm(o.start_min)}`
+        const list = where.get(n)
+        if (list) { if (!list.includes(label)) list.push(label) }
+        else where.set(n, [label])
+      }
+    }
+    for (const e of data.enrollments) {
+      if (v.names.includes(e.name) || v.guests.includes(e.name)) continue
+      const labels = e.weekdays.map(w => `${WEEKDAYS[w]} ${hhmm(e.start_min)}`)
+      where.set(e.name, Array.from(new Set([...(where.get(e.name) ?? []), ...labels])))
+    }
+    const sameDay = (n: string) => scheduled.some(o => rosterOn(o, date, data.enrollments).includes(n)) ? 0 : 1
+    const term = q.trim()
+    const candidates = Array.from(where.keys())
+      .filter(n => !term || n.includes(term))
+      .sort((a, b) => sameDay(a) - sameDay(b) || byKo(a, b))
+    const typed = term && term.length <= 40 && !v.names.includes(term) && !v.guests.includes(term) && !where.has(term) ? term : ''
+    return (
+      <div className="at-add">
+        <input className="at-input" style={{ width: '100%' }} placeholder="이름 검색 또는 직접 입력" value={q} onChange={e => setQ(e.target.value)} autoFocus />
+        <div className="at-cands">
+          {candidates.slice(0, 60).map(n => (
+            <button key={n} className="at-cand" onClick={() => addGuest(c, n)}>
+              {n}<small>{where.get(n)!.join(' · ')}</small>
+            </button>
+          ))}
+          {typed && <button className="at-cand new" onClick={() => addGuest(c, typed)}>“{typed}” 직접 추가</button>}
+          {candidates.length === 0 && !typed && <span className="at-none">{term ? '찾는 이름이 없습니다' : '추가할 수 있는 회원이 없습니다. 이름을 직접 입력하세요.'}</span>}
+        </div>
+      </div>
+    )
+  }
+
+  /** 시간표에 없는 시간에 한 수업을 적는다. 그 시각에 이미 수업이 있으면 그 수업에 넣는다. */
+  const saveExtra = () => {
+    if (!extra) return
+    const start = toMin(extra.time), name = extra.name.trim()
+    if (!extra.coach_id || !name || name.length > 40) return
+    if (!Number.isInteger(start) || start < 0 || start > 1435 || start % 5 !== 0) { alert('시작 시각은 5분 단위로 적어 주세요 (예: 16:00, 17:35)'); return }
+    const c = [...scheduled, ...extras].find(o => o.coach_id === extra.coach_id && o.start_min === start)
+      ?? { coach_id: extra.coach_id, weekday: wd, start_min: start, end_min: start, names: [] }
+    if (rosterOn(c, date, data.enrollments).includes(name)) save(c, date, [{ name, status: 'present' }])
+    else addGuest(c, name)
+    setExtra(null)
+  }
+  const known = Array.from(new Set([...data.classes.flatMap(c => c.names), ...data.enrollments.map(e => e.name), ...data.lessons.map(m => m.name)])).sort(byKo)
 
   return (
     <>
       <div className="at-bar">
         <button className="at-nav" onClick={() => step(-1)} aria-label="이전 수업일">‹</button>
         <div className="at-date">{month}월 {day}일 ({WEEKDAYS[wd]}){date === today ? ' · 오늘' : ''}</div>
-        <button className="at-nav" onClick={() => step(1)} disabled={date >= today} aria-label="다음 수업일">›</button>
-        <input type="date" className="at-input" value={date} max={today}
-          onChange={e => { if (parseDate(e.target.value) && e.target.value <= today) { setAdding(''); setDate(e.target.value) } }} />
-        {date !== today && <button className="at-pill" onClick={() => { setAdding(''); setDate(today) }}>오늘</button>}
+        <button className="at-nav" onClick={() => step(1)} aria-label="다음 수업일">›</button>
+        <input type="date" className="at-input" value={date}
+          onChange={e => { if (parseDate(e.target.value)) { reset(); setDate(e.target.value) } }} />
+        {date !== today && <button className="at-pill" onClick={() => { reset(); setDate(today) }}>오늘</button>}
+        <button className={'at-pill' + (memoMode ? ' memo-on' : '')} style={{ marginLeft: 'auto' }} onClick={() => { reset(); setMemoMode(!memoMode) }}>✎ 메모{memoMode ? ' 적는 중 · 끝내기' : ''}</button>
       </div>
 
-      {classes.length === 0 && <div className="at-empty">이 날은 그룹 수업이 없습니다.{data.canManage && <><br />“학생 넣기·기간”에서 그룹 수업을 만들 수 있습니다.</>}</div>}
+      {memoMode && <div className="at-note">메모 적기: 이름을 누르면 그 수업 기록에 메모(취소 사유, 보강 약속 등)를 적습니다. 다 적었으면 “끝내기”를 누르세요.</div>}
 
-      {classes.map(c => {
-        const key = classKey(c)
-        const names = rosterOn(c, date, data.enrollments)   // 시간표 명단 + 그 날 기간 등록된 학생
-        const until = new Map(enrolledOn(c, date, data.enrollments).map(e => [e.name, e.until_date]))
-        const rec = (name: string) => data.records[recKey(date, c.coach_id, c.start_min, name)]
-        const guests = Object.values(data.records)
-          .filter(r => r.date === date && r.coach_id === c.coach_id && r.start_min === c.start_min && !names.includes(r.name))
-          .map(r => r.name).sort((a, b) => a.localeCompare(b, 'ko'))
-        const present = names.filter(n => rec(n)?.status === 'present').length + guests.length
-        const unchecked = names.filter(n => !rec(n) && !movedTo(c, date, n))
-        const cycle = (name: string) => {
-          const s = rec(name)?.status
-          save(c, date, [{ name, status: !s ? 'present' : s === 'present' ? 'absent' : null }])
-        }
+      {future && <div className="at-note">아직 오지 않은 날입니다. 수업이 없는 날(휴강·결제에서 뺀 날)만 미리 “수업 없음”으로 적어 둘 수 있습니다.</div>}
+      {scheduled.length === 0 && extras.length === 0 && <div className="at-empty" style={{ padding: '2.5rem 1rem' }}>이 날은 시간표에 수업이 없습니다.{!future && <><br />보강이나 따로 한 수업은 아래 “＋ 수업 추가”로 적어 주세요.</>}</div>}
 
-        // 다른 반 아이 후보: 내가 볼 수 있는 그룹 수업의 아이들 중 이 반 명단·오늘 추가분에 없는 아이
-        const where = new Map<string, string[]>()
-        for (const o of data.classes) {
-          for (const n of o.names) {
-            if (names.includes(n) || guests.includes(n)) continue
-            const label = `${WEEKDAYS[o.weekday]} ${hhmm(o.start_min)}`
-            const list = where.get(n)
-            if (list) { if (!list.includes(label)) list.push(label) }
-            else where.set(n, [label])
-          }
-        }
-        for (const e of data.enrollments) {
-          if (names.includes(e.name) || guests.includes(e.name)) continue
-          const labels = e.weekdays.map(w => `${WEEKDAYS[w]} ${hhmm(e.start_min)}`)
-          const list = where.get(e.name) ?? []
-          where.set(e.name, Array.from(new Set([...list, ...labels])))
-        }
-        const sameDay = (n: string) => data.classes.some(o => o.weekday === wd && rosterOn(o, date, data.enrollments).includes(n)) ? 0 : 1
-        const term = q.trim()
-        const candidates = Array.from(where.keys())
-          .filter(n => !term || n.includes(term))
-          .sort((a, b) => sameDay(a) - sameDay(b) || a.localeCompare(b, 'ko'))
-        const typed = term && term.length <= 40 && !names.includes(term) && !guests.includes(term) && !where.has(term) ? term : ''
-        // 오늘 자기 수업이 있으면 그 수업 대신(시간만 옮겨 옴). 없으면 넣은 뒤 어느 날 수업 대신인지 고르게 한다.
-        const addGuest = (name: string) => {
-          const today1 = sources(c, date, name).find(x => x.date === date)
-          save(c, date, [today1 ? { name, status: 'present', makeup: { date: today1.date, coach_id: today1.coach_id, start_min: today1.start_min } } : { name, status: 'present' }])
-          setQ(''); setAdding('')
-          setPicking(today1 ? '' : `${key}|${name}`)
-        }
-        const pickName = picking.startsWith(key + '|') && guests.includes(picking.slice(key.length + 1)) ? picking.slice(key.length + 1) : ''
-        const pickRec = pickName ? rec(pickName) : undefined
-        const srcLabel = (x: MakeupSrc) => {
-          const p = parseDate(x.date)!
-          return `${x.date === date ? '오늘' : `${shortDate(x.date)}(${WEEKDAYS[weekdayOf(p.year, p.month, p.day)]})`} ${hhmm(x.start_min)}${manyCoaches ? ' ' + (coachName.get(x.coach_id) ?? '') : ''}`
-        }
-
+      {data.coaches.map(co => {
+        const mine = solos.filter(c => c.coach_id === co.id).map(c => ({ c, v: look(c) }))
+        if (mine.length === 0) return null
+        const left = mine.filter(x => x.v.unchecked.length > 0)
+        const total = mine.reduce((a, x) => a + x.v.names.length + x.v.guests.length, 0)
         return (
-          <div key={key} className="at-card">
+          <div key={'solo' + co.id} className="at-card">
             <div className="at-card-head">
               <div>
-                <b>{timeLabel(c)}</b>
-                {manyCoaches && <span className="at-coach">{coachName.get(c.coach_id)} 강사</span>}
+                <b>개인 레슨</b>
+                {manyCoaches && <span className="at-coach">{co.name} 강사</span>}
               </div>
-              <div className="at-count">출석 <b>{present}</b> / {names.length + guests.length}명</div>
+              <div className="at-count">수업 <b>{mine.reduce((a, x) => a + x.v.present, 0)}</b> / {total}명</div>
             </div>
-            <div className="at-chips">
-              {names.map(n => {
-                const s = rec(n)?.status
-                // 결석으로 적혔어도 다른 날 보강으로 메웠으면 보강으로 보여 준다
-                const mv = s === 'present' ? undefined : movedTo(c, date, n)
-                return (
-                  <button key={n} className={'at-chip ' + (mv ? 'moved' : s ?? 'none')} onClick={() => cycle(n)}>
-                    <span className="mark">{mv ? (mv.date === date ? '→' : '보') : s === 'present' ? '○' : s === 'absent' ? '×' : ''}</span>
-                    <span className="nm">{n}</span>
-                    {mv && <span className="sub">{moveLabel(mv, date)}</span>}
-                    {!mv && until.get(n) && <span className="sub">{shortDate(until.get(n)!)}까지</span>}
+            <div className="at-chips">{mine.flatMap(x => chips(x.c, x.v))}</div>
+            {mine.map(x => pickPanel(x.c, x.v))}
+            {left.length > 0 && (
+              <div className="at-actions">
+                {!future && (
+                  <button className="at-pill on" onClick={() => left.forEach(x => save(x.c, date, x.v.unchecked.map(name => ({ name, status: 'present' as const }))))}>
+                    {left.length === mine.length ? '전원 수업함' : `남은 ${left.length}명 수업함`}
                   </button>
-                )
-              })}
-              {guests.map(n => (
-                <button key={'g' + n} className={'at-chip guest' + (rec(n)?.makeup_date ? '' : ' warn')}
-                  onClick={() => { setAdding(''); setPicking(picking === `${key}|${n}` ? '' : `${key}|${n}`) }}>
-                  <span className="mark">○</span>
-                  <span className="nm">{n}</span>
-                  <span className="sub">{rec(n)?.makeup_date
-                    ? `${srcLabel({ date: rec(n)!.makeup_date!, coach_id: rec(n)!.makeup_coach_id ?? '', start_min: rec(n)!.makeup_start_min ?? 0 })} 수업 대신`
-                    : '⚠ 대신할 날짜 고르기'}</span>
+                )}
+                <button className="at-pill" onClick={() => { if (confirm(`체크하지 않은 개인 레슨 ${left.length}건을 “수업 없음”으로 적을까요?`)) left.forEach(x => save(x.c, date, x.v.unchecked.map(name => ({ name, status: 'off' as const })))) }}>
+                  {left.length === mine.length ? '전체 휴강 (수업 없음)' : `남은 ${left.length}명 수업 없음`}
                 </button>
-              ))}
-            </div>
-            {pickName && (
-              <div className="at-add">
-                <b className="at-pick-title">{pickName} — 어느 날 수업 대신 온 건가요?</b>
-                <div className="at-cands">
-                  {sources(c, date, pickName).map(x => {
-                    const on = pickRec?.makeup_date === x.date && pickRec.makeup_coach_id === x.coach_id && pickRec.makeup_start_min === x.start_min
-                    return (
-                      <button key={x.date + classKey(x)} className={'at-cand' + (on ? ' on' : '')}
-                        onClick={() => { save(c, date, [{ name: pickName, status: 'present', makeup: { date: x.date, coach_id: x.coach_id, start_min: x.start_min } }]); setPicking('') }}>
-                        {srcLabel(x)}<small>{on ? '선택됨' : x.state === 'absent' ? '결석' : x.state === 'future' ? '아직 안 온 날' : '체크 안 함'}</small>
-                      </button>
-                    )
-                  })}
-                  {sources(c, date, pickName).length === 0 && <span className="at-none">이 달에 대신할 수 있는 수업이 없습니다. (이 학생의 정해진 수업이 없거나 모두 출석·보강했습니다)</span>}
-                </div>
-                <div className="at-actions">
-                  {pickRec?.makeup_date && <button className="at-pill" onClick={() => { save(c, date, [{ name: pickName, status: 'present', makeup: null }]); setPicking('') }}>연결 풀기</button>}
-                  <button className="at-del" style={{ marginLeft: 0 }} onClick={() => { if (confirm(`${pickName} — 이 수업에서 뺄까요?`)) { save(c, date, [{ name: pickName, status: null }]); setPicking('') } }}>이 수업에서 빼기</button>
-                  <button className="at-pill" onClick={() => setPicking('')}>닫기</button>
-                </div>
-              </div>
-            )}
-            <div className="at-actions">
-              {unchecked.length > 0 && (
-                <button className="at-pill on" onClick={() => save(c, date, unchecked.map(name => ({ name, status: 'present' as const })))}>
-                  {unchecked.length === names.length ? '전원 출석' : `남은 ${unchecked.length}명 출석`}
-                </button>
-              )}
-              <button className="at-pill" onClick={() => { setAdding(adding === key ? '' : key); setQ(''); setPicking('') }}>
-                {adding === key ? '닫기' : '＋ 다른 반 아이'}
-              </button>
-            </div>
-            {adding === key && (
-              <div className="at-add">
-                <input className="at-input" style={{ width: '100%' }} placeholder="이름 검색 또는 직접 입력" value={q} onChange={e => setQ(e.target.value)} autoFocus />
-                <div className="at-cands">
-                  {candidates.slice(0, 60).map(n => (
-                    <button key={n} className="at-cand" onClick={() => addGuest(n)}>
-                      {n}<small>{where.get(n)!.join(' · ')}</small>
-                    </button>
-                  ))}
-                  {typed && <button className="at-cand new" onClick={() => addGuest(typed)}>“{typed}” 직접 추가</button>}
-                  {candidates.length === 0 && !typed && <span className="at-none">{term ? '찾는 이름이 없습니다' : '추가할 수 있는 아이가 없습니다. 이름을 직접 입력하세요.'}</span>}
-                </div>
               </div>
             )}
           </div>
         )
       })}
 
-      {classes.length > 0 && (
-        <p className="at-hint">
-          이름을 누를 때마다 출석(○) → 결석(×) → 체크 안 함 순으로 바뀌고, 누르는 즉시 저장됩니다.
-          다른 시간·다른 날에서 온 아이는 “＋ 다른 반 아이”로 넣고, 어느 날 수업 대신인지 고르세요(같은 달 안에서). 그 날 수업은 결석이 아니라 보강으로 표시됩니다.
-          태블릿에서 직접 누른 아이는 파란 칸을 눌러 날짜를 골라 주세요.
-          반을 아예 옮긴 아이는 시간표에서 이름을 옮기면 명단이 바뀝니다.
-        </p>
+      {cards.map(c => {
+        const v = look(c)
+        const isExtra = extras.includes(c)
+        return (
+          <div key={v.key} className="at-card">
+            <div className="at-card-head">
+              <div>
+                <b>{isExtra ? `${hhmm(c.start_min)} 추가 수업` : timeLabel(c)}</b>
+                {manyCoaches && <span className="at-coach">{coachName.get(c.coach_id)} 강사</span>}
+              </div>
+              <div className="at-count">출석 <b>{v.present}</b> / {v.names.length + v.guests.length}명</div>
+            </div>
+            <div className="at-chips">{chips(c, v)}</div>
+            {pickPanel(c, v)}
+            <div className="at-actions">
+              {!future && v.unchecked.length > 0 && (
+                <button className="at-pill on" onClick={() => save(c, date, v.unchecked.map(name => ({ name, status: 'present' as const })))}>
+                  {v.unchecked.length === v.names.length ? '전원 출석' : `남은 ${v.unchecked.length}명 출석`}
+                </button>
+              )}
+              {v.unchecked.length > 0 && (
+                <button className="at-pill" onClick={() => save(c, date, v.unchecked.map(name => ({ name, status: 'off' as const })))}>
+                  {v.unchecked.length === v.names.length ? '휴강 (수업 없음)' : `남은 ${v.unchecked.length}명 수업 없음`}
+                </button>
+              )}
+              {!future && (
+                <button className="at-pill" onClick={() => { setAdding(adding === v.key ? '' : v.key); setQ(''); setPicking('') }}>
+                  {adding === v.key ? '닫기' : isExtra ? '＋ 회원 추가' : '＋ 다른 반 아이'}
+                </button>
+              )}
+            </div>
+            {adding === v.key && !future && addPanel(c, v)}
+          </div>
+        )
+      })}
+
+      {!future && (
+        <div className="at-card">
+          <div className="at-card-head"><div><b>보강·추가 수업</b><span className="at-coach">시간표에 없는 시간에 한 수업</span></div></div>
+          {!extra && (
+            <div className="at-actions" style={{ marginTop: 0 }}>
+              <button className="at-pill" onClick={() => { setAdding(''); setPicking(''); setExtra({ coach_id: data.coaches[0]?.id ?? '', time: '', name: '' }) }}>＋ 수업 추가</button>
+            </div>
+          )}
+          {extra && (
+            <>
+              <datalist id="at-names">{known.map(n => <option key={n} value={n} />)}</datalist>
+              <div className="at-form">
+                {manyCoaches && (
+                  <label>강사
+                    <select className="at-input" value={extra.coach_id} onChange={e => setExtra({ ...extra, coach_id: e.target.value })}>
+                      {data.coaches.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    </select>
+                  </label>
+                )}
+                <label>시작 시각
+                  <input type="time" step={300} className="at-input" value={extra.time} onChange={e => setExtra({ ...extra, time: e.target.value })} />
+                </label>
+                <label>회원 이름
+                  <input className="at-input" list="at-names" value={extra.name} onChange={e => setExtra({ ...extra, name: e.target.value })}
+                    onKeyDown={e => { if (e.key === 'Enter') saveExtra() }} />
+                </label>
+              </div>
+              <div className="at-actions">
+                <button className="at-pill on" disabled={!extra.coach_id || !extra.time || !extra.name.trim()} onClick={saveExtra}>수업함으로 저장</button>
+                <button className="at-pill" onClick={() => setExtra(null)}>취소</button>
+              </div>
+            </>
+          )}
+        </div>
       )}
+
+      <p className="at-hint">
+        이름을 누를 때마다 수업함(○) → 결석(×) → 수업 없음(−) → 체크 안 함 순으로 바뀌고, 누르는 즉시 저장됩니다.
+        횟수는 ○만 셉니다. “수업 없음”은 휴강·취소했거나 이번 달 결제에서 뺀 날에 쓰고, 체크하지 않은 날과 마찬가지로 횟수에 들어가지 않습니다.
+        시간표에 없는 시간에 한 보강·추가 수업은 “＋ 수업 추가”로 적고, 파란 칸을 눌러 어느 날 수업 대신인지 고를 수 있습니다(같은 달 안에서, 고르지 않아도 됩니다).
+        그룹 수업에 다른 시간·다른 날에서 온 아이는 “＋ 다른 반 아이”로 넣으세요. 그 날 수업은 결석이 아니라 보강으로 표시됩니다.
+        자리를 아예 옮긴 회원은 시간표에서 이름을 옮기면 명단이 바뀝니다.
+        취소 사유 같은 것은 위의 “✎ 메모”를 켜고 이름을 눌러 적어 두면 월별 기록의 메모 목록에서 다시 볼 수 있습니다.
+      </p>
     </>
   )
 }
@@ -372,6 +540,13 @@ function MonthView({ data, year, month, today, movedTo, coachName, manyCoaches, 
 }) {
   const isThisMonth = dateStr(year, month, 1).slice(0, 7) === today.slice(0, 7)
   const ordered = sheetsOf(data)
+  const lessonOf = useMemo(() => makeLessonLookup(data.lessons, []), [data.lessons])
+  const [find, setFind] = useState('')   // 이름 찾기
+  const term = find.trim()
+  const hit = (name: string) => !term || name.includes(term)
+  const memos = Object.values(data.records).filter(r => r.memo && hit(r.name))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.start_min - b.start_min)
+  const nothing = data.classes.length === 0 && Object.keys(data.records).length === 0
 
   return (
     <>
@@ -379,10 +554,17 @@ function MonthView({ data, year, month, today, movedTo, coachName, manyCoaches, 
         <button className="at-nav" onClick={() => moveMonth(-1)} aria-label="이전 달">‹</button>
         <div className="at-date">{year}년 {month}월</div>
         <button className="at-nav" onClick={() => moveMonth(1)} disabled={isThisMonth} aria-label="다음 달">›</button>
-        <button className="at-pill" style={{ marginLeft: 'auto' }} onClick={() => window.print()}>🖨 인쇄</button>
+        <input className="at-input" style={{ marginLeft: 'auto', width: '9rem' }} placeholder="이름 찾기" value={find} onChange={e => setFind(e.target.value)} />
+        <button className="at-pill" onClick={() => window.print()}>🖨 인쇄</button>
       </div>
 
-      {ordered.length === 0 && <div className="at-empty">이 달에는 그룹 수업이 없습니다.</div>}
+      {nothing && <div className="at-empty">이 달에는 수업이 없습니다.</div>}
+
+      {data.coaches.map(co => (
+        <SoloSheet key={'solo' + co.id} data={data} coachId={co.id} year={year} month={month} movedTo={movedTo}
+          paidOf={name => lessonOf(co.id, name)?.total ?? null} hit={hit}
+          label={`${manyCoaches ? co.name + ' 강사 · ' : ''}${year}년 ${month}월`} openDay={openDay} />
+      ))}
 
       {ordered.map(list => {
         const head = list[0]
@@ -407,6 +589,7 @@ function MonthView({ data, year, month, today, movedTo, coachName, manyCoaches, 
           .filter(r => r.date === d.date && r.coach_id === head.coach_id && r.start_min === head.start_min && !roster.includes(r.name))
           .map(r => r.name)))).sort((a, b) => a.localeCompare(b, 'ko'))
         const days = Array.from(byWd.keys()).sort((a, b) => a - b).map(w => WEEKDAYS[w]).join('·')
+        if (term && ![...roster, ...extra].some(hit)) return null
 
         const row = (name: string, guest: boolean) => {
           let present = 0, absent = 0, madeUp = 0
@@ -424,6 +607,7 @@ function MonthView({ data, year, month, today, movedTo, coachName, manyCoaches, 
             const mv = onRoster || r ? movedTo(d.cls, d.date, name) : undefined
             if (mv) { madeUp++; return <td key={d.date} className="m" title={`${shortDate(mv.date)} ${hhmm(mv.start_min)} ${mv.coach_name} 수업으로 ${mv.date === d.date ? '옮겨서 출석' : '보강'}`}>{mv.date === d.date ? '→' : '보'}</td> }
             if (r?.status === 'absent') { absent++; return <td key={d.date} className="a">×</td> }
+            if (r?.status === 'off') return <td key={d.date} className="o" title="수업 없음">−</td>
             if (!onRoster) return <td key={d.date} className="x">·</td>
             return <td key={d.date} />
           })
@@ -449,7 +633,7 @@ function MonthView({ data, year, month, today, movedTo, coachName, manyCoaches, 
                   <tr>
                     <th className="name">이름</th>
                     {dates.map(d => (
-                      <th key={d.date} className={d.date > today ? 'future' : 'day'} onClick={() => { if (d.date <= today) openDay(d.date) }}>
+                      <th key={d.date} className={d.date > today ? 'day future' : 'day'} onClick={() => openDay(d.date)}>
                         {d.day}<small>{WEEKDAYS[d.wd]}</small>
                       </th>
                     ))}
@@ -458,8 +642,8 @@ function MonthView({ data, year, month, today, movedTo, coachName, manyCoaches, 
                   </tr>
                 </thead>
                 <tbody>
-                  {roster.map(n => row(n, false))}
-                  {extra.map(n => row(n, true))}
+                  {roster.filter(hit).map(n => row(n, false))}
+                  {extra.filter(hit).map(n => row(n, true))}
                 </tbody>
               </table>
             </div>
@@ -467,14 +651,121 @@ function MonthView({ data, year, month, today, movedTo, coachName, manyCoaches, 
         )
       })}
 
-      {ordered.length > 0 && (
+      {memos.length > 0 && (
+        <div className="at-sheet">
+          <div className="at-sheet-head"><b>메모</b><span>{year}년 {month}월 · {memos.length}건</span></div>
+          {memos.map(r => {
+            const p = parseDate(r.date)!
+            return (
+              <button key={recKey(r.date, r.coach_id, r.start_min, r.name)} className="at-memo-row" onClick={() => openDay(r.date)}>
+                <span className="when">{shortDate(r.date)}({WEEKDAYS[weekdayOf(p.year, p.month, p.day)]}) {hhmm(r.start_min)}</span>
+                <b>{r.name}</b>
+                <span className={'st ' + r.status}>{STATUS_LABEL[r.status]}</span>
+                {manyCoaches && <span className="who">{coachName.get(r.coach_id)}</span>}
+                <span className="txt">{r.memo}</span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+
+      {!nothing && (
         <p className="at-hint">
-          ○ 출석 · × 결석 · → 그날 다른 시간으로 옮겨서 출석 · 보 = 다른 날 보강으로 메운 수업 · 파란 ○ = 다른 수업 대신 와서 들은 날(○? 는 대신할 날짜를 아직 안 고름)
+          ○ 수업함(출석) · × 결석 · − 수업 없음(휴강·결제에서 뺀 날) · → 그날 다른 시간으로 옮겨서 출석 · 보 = 다른 날 보강으로 메운 수업 · 파란 ○ = 다른 수업 대신 와서 들은 날(○? 는 대신할 날짜를 아직 안 고름)
           · 점(·)은 그 요일 명단에 없는 날, 빈칸은 아직 체크하지 않은 날입니다.
-          출석 옆 +숫자는 다른 수업으로 가서 메운 횟수입니다. 날짜를 누르면 그 날 출석 체크 화면으로 갑니다.
+          출석·수업 옆 +숫자는 다른 수업으로 가서 메운 횟수입니다. 개인 레슨 표의 “결제”는 결제할 때 적은 이달 수업 횟수이고, 수업한 횟수가 그보다 많으면 빨갛게 보입니다.
+          날짜를 누르면 그 날 수업 체크 화면으로 갑니다.
         </p>
       )}
     </>
+  )
+}
+
+/**
+ * 강사 한 명의 개인 레슨·추가 수업 한 달 표: 회원별로 며칠에 수업했는지.
+ * 그룹 수업 시간에 적힌 기록은 그룹 출석부에 나오므로 여기서는 뺀다.
+ */
+function SoloSheet({ data, coachId, year, month, movedTo, paidOf, hit, label, openDay }: {
+  data: Data; coachId: string; year: number; month: number
+  movedTo: Shared['movedTo']; paidOf: (name: string) => number | null; hit: (name: string) => boolean
+  label: string; openDay: (d: string) => void
+}) {
+  const solo = data.classes.filter(c => c.solo && c.coach_id === coachId)
+  const groupAt = new Set(data.classes.filter(c => !c.solo && c.coach_id === coachId).map(c => `${c.weekday}|${c.start_min}`))
+  const days = Array.from({ length: daysIn(year, month) }, (_, i) => ({ date: dateStr(year, month, i + 1), day: i + 1, wd: weekdayOf(year, month, i + 1) }))
+  const wdOf = new Map(days.map(d => [d.date, d.wd]))
+  const recs = new Map<string, AttRecord[]>()
+  for (const r of Object.values(data.records)) {
+    const wd = wdOf.get(r.date)
+    if (r.coach_id !== coachId || wd === undefined || groupAt.has(`${wd}|${r.start_min}`)) continue
+    const k = `${r.name}|${r.date}`
+    const list = recs.get(k)
+    if (list) list.push(r)
+    else recs.set(k, [r])
+  }
+  const roster = Array.from(new Set(solo.flatMap(c => c.names))).filter(hit).sort(byKo)
+  const others = Array.from(new Set(Array.from(recs.values()).flat().map(r => r.name))).filter(n => hit(n) && !roster.includes(n)).sort(byKo)
+  if (roster.length + others.length === 0) return null
+  /** 이 표 밖(다른 강사·그룹 수업)에 가서 메운 것인지 */
+  const elsewhere = (m: AttMove) => m.coach_id !== coachId || groupAt.has(`${wdOf.get(m.date)}|${m.start_min}`)
+
+  const row = (name: string, other: boolean) => {
+    let done = 0, away = 0
+    const cells = days.map(d => {
+      const rs = recs.get(`${name}|${d.date}`) ?? []
+      const pres = rs.filter(r => r.status === 'present')
+      if (pres.length) {
+        done += pres.length
+        const title = pres.map(r => hhmm(r.start_min) + (r.is_guest ? (r.makeup_date ? ` (${shortDate(r.makeup_date)} 수업 대신)` : ' (추가 수업)') : '')).join(', ')
+        return <td key={d.date} className={pres.some(r => r.is_guest) ? 'g' : 'p'} title={title}>○{pres.length > 1 ? pres.length : ''}</td>
+      }
+      const sched = solo.filter(c => c.weekday === d.wd && c.names.includes(name))
+      const mv = sched.map(c => movedTo(c, d.date, name)).find(m => m)
+      if (mv) {
+        if (elsewhere(mv)) away++
+        return <td key={d.date} className="m" title={`${shortDate(mv.date)} ${hhmm(mv.start_min)} ${mv.coach_name} 수업으로 ${mv.date === d.date ? '옮겨서 함' : '보강'}`}>{mv.date === d.date ? '→' : '보'}</td>
+      }
+      if (rs.some(r => r.status === 'absent')) return <td key={d.date} className="a">×</td>
+      if (rs.some(r => r.status === 'off')) return <td key={d.date} className="o" title="수업 없음">−</td>
+      if (sched.length === 0) return <td key={d.date} className="x">·</td>
+      return <td key={d.date} />
+    })
+    const paid = paidOf(name)
+    return (
+      <tr key={(other ? 'o' : 'r') + name}>
+        <th className="name">{name}{other && <small>추가</small>}</th>
+        {cells}
+        <td className="sum">{done}{away > 0 && <small>+{away}</small>}</td>
+        <td className={'sum' + (paid !== null && done + away > paid ? ' over' : '')}>{paid ?? ''}</td>
+      </tr>
+    )
+  }
+
+  return (
+    <div className="at-sheet">
+      <div className="at-sheet-head">
+        <b>개인 레슨</b>
+        <span>{label}</span>
+      </div>
+      <div className="at-scroll">
+        <table className="at-table">
+          <thead>
+            <tr>
+              <th className="name">이름</th>
+              {days.map(d => (
+                <th key={d.date} className={'day narrow' + (d.wd >= 5 ? ' we' : '')} onClick={() => openDay(d.date)}>{d.day}<small>{WEEKDAYS[d.wd]}</small></th>
+              ))}
+              <th className="sum">수업</th>
+              <th className="sum">결제</th>
+            </tr>
+          </thead>
+          <tbody>
+            {roster.map(n => row(n, false))}
+            {others.map(n => row(n, true))}
+          </tbody>
+        </table>
+      </div>
+    </div>
   )
 }
 
@@ -482,6 +773,7 @@ function MonthView({ data, year, month, today, movedTo, coachName, manyCoaches, 
 function sheetsOf(data: Data): GroupClass[][] {
   const sheets = new Map<string, GroupClass[]>()
   for (const c of data.classes) {
+    if (c.solo) continue   // 개인 레슨은 강사별 표 한 장(SoloSheet)에 모은다
     const k = classKey(c)
     const list = sheets.get(k)
     if (list) list.push(c)
@@ -728,6 +1020,19 @@ const CSS = `
 .at-chip.present .mark { color: #15803d; }
 .at-chip.absent { background: #fee2e2; border-color: #ef4444; }
 .at-chip.absent .mark { color: #b91c1c; }
+.at-chip.off { background: #f3f4f6; border-color: #9ca3af; border-style: dashed; }
+.at-chip.off .mark, .at-chip.off .nm { color: #6b7280; }
+.at-chip .memo { grid-column: 2; font-size: 0.68rem; color: #92400e; white-space: normal; word-break: break-all; }
+.at-pill.memo-on { background: #fef3c7; border-color: #f59e0b; color: #92400e; }
+.at-memo-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.6rem; width: 100%; padding: 0.55rem 1rem; border: 0; border-bottom: 1px solid #f3f4f6; background: white; text-align: left; font-family: inherit; font-size: 0.85rem; color: #111827; cursor: pointer; }
+.at-memo-row .when { color: #6b7280; font-variant-numeric: tabular-nums; min-width: 6.5rem; }
+.at-memo-row .st, .at-memo-row .who { font-size: 0.72rem; font-weight: 600; color: #6b7280; }
+.at-memo-row .st.absent { color: #b91c1c; } .at-memo-row .st.present { color: #15803d; }
+.at-memo-row .txt { flex-basis: 100%; color: #92400e; }
+.at-note { background: #fffbeb; border: 1.5px solid #fde68a; color: #92400e; border-radius: 0.75rem; padding: 0.625rem 0.875rem; font-size: 0.82rem; margin-bottom: 0.875rem; }
+.at-table td.o { color: #6b7280; background: #f3f4f6; }
+.at-table td.sum.over { color: #b91c1c; }
+.at-table thead th.we { color: #9ca3af; }
 .at-chip.moved { background: #fef3c7; border-color: #f59e0b; }
 .at-chip.moved .mark { color: #b45309; }
 .at-chip.guest { background: #dbeafe; border-color: #3b82f6; }
