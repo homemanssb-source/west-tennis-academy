@@ -55,7 +55,12 @@ export function lessonClasses(slots: SlotLike[], leaves: LeaveLike[]): GroupClas
       if (show.length === 0) { open = null; continue }
       const solo = show.length < 2 && cell.base.length < 2
       const sig = show.join('|')
-      if (open && open.end_min === min && open.sig === sig && !!open.solo === solo) { open.end_min = min + STEP; continue }
+      // 혼자 듣는 수업이 쉬는 회원 자리 위로 이어지면(그 칸은 원래 이름이 2명) 그대로 개인 레슨 하나로 본다
+      if (open && open.end_min === min && open.sig === sig && (!!open.solo === solo || show.length === 1)) {
+        open.end_min = min + STEP
+        if (solo) open.solo = true
+        continue
+      }
       open = { coach_id, weekday: Number(wd), start_min: min, end_min: min + STEP, names: show, sig, ...(solo ? { solo } : {}) }
       out.push(open)
     }

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import {
   STEP, DAY_START, DAY_END, WEEKDAYS, SLOT_MINS, TtCoach, TtHours, TtSlot, TtLeave,
-  slotKey, hhmm, isWorking, slotLabel, toRanges, toYm, ymLabel, returnLabel,
+  slotKey, hhmm, isWorking, slotLabel, toRanges, toYm, ymLabel, ymParts, returnLabel,
 } from '@/lib/timetable'
 import { LessonCount, PayState, cellState, makeLessonLookup, makePayLookup } from '@/lib/feeNames'
 import { cacheGet, cacheSet } from '@/lib/screenCache'
@@ -24,6 +24,9 @@ type AwayMap = Record<string, TtLeave[]>
  *   temps: 임시 회원, leaves: 이 칸에 걸린 휴원, sig: 이어진 칸인지 견줄 때 쓰는 값
  */
 interface Cell { base: string[]; show: string[]; temps: string[]; leaves: TtLeave[]; sig: string }
+type CellEdit = { start_min: number; names: string[] }
+/** ym 달부터 cells 로 되돌린다 */
+type Revert = { ym: number; cells: CellEdit[] }
 type LeaveOps = {
   create: (name: string, returnYm: number | null) => void
   patch: (id: string, change: { return_ym?: number | null; sub_names?: string[]; add_sub?: string }) => void
@@ -41,6 +44,8 @@ function cellAt(slots: SlotMap, away: AwayMap, coachId: string, weekday: number,
   const show = Array.from(new Set([...(base ?? []).filter(n => !gone.includes(n)), ...temps]))
   return { base: base ?? [], show, temps, leaves, sig: (base ?? []).join('|') + '#' + leaves.map(l => l.id + ':' + l.sub_names.join('|')).join(',') }
 }
+/** 시간표에서 이어 그릴지 견주는 값: 실제로 나오는 사람이 같으면 한 수업으로 잇는다 (쉬는 자리 위로 걸친 수업 포함) */
+const visOf = (c: Cell | undefined) => c && (c.show.length ? 's:' + c.show.join('|') : c.sig)
 const awayNames = (c: { leaves: TtLeave[] }) => Array.from(new Set(c.leaves.map(l => l.name))).join('·')
 /** 칸에 마우스를 올렸을 때 보이는 설명 */
 const cellTitle = (c: Cell) => c.leaves.length === 0 ? undefined
@@ -134,7 +139,7 @@ export default function TimetableApp({ home, canEdit, solo = false }: { home: st
   const failed = (e: unknown) => { alert((e as Error).message); setTick(t => t + 1) }
 
   /** 여러 칸을 한 번에 저장 (names 가 비면 칸을 비움). 보고 있는 달부터 적용되고 이전 달 시간표는 그대로다. */
-  const saveCells = (cId: string, weekday: number, cells: { start_min: number; names: string[] }[]) => {
+  const saveCells = (cId: string, weekday: number, cells: { start_min: number; names: string[] }[], revert?: Revert) => {
     edits.current++
     setData(prev => {
       if (!prev) return prev
@@ -146,7 +151,10 @@ export default function TimetableApp({ home, canEdit, solo = false }: { home: st
       }
       return { ...prev, slots }
     })
-    api('/api/timetable/slots', 'PUT', { coach_id: cId, weekday, year: ym.year, month: ym.month, cells }).catch(failed)
+    // revert: 쉬는 회원이 돌아오는 달부터는 원래대로 되돌린다 (그 전까지만 넣는 수업)
+    api('/api/timetable/slots', 'PUT', { coach_id: cId, weekday, year: ym.year, month: ym.month, cells })
+      .then(() => revert && api('/api/timetable/slots', 'PUT', { coach_id: cId, weekday, ...ymParts(revert.ym), cells: revert.cells }))
+      .catch(failed)
   }
 
   const saveHours = (h: TtHours) => {
@@ -257,10 +265,11 @@ export default function TimetableApp({ home, canEdit, solo = false }: { home: st
                         const on = working(coach.id, wd, min)
                         return <td key={wd} className={on ? 'empty' : 'off'} onClick={() => openCell(coach.id, wd, min)} />
                       }
-                      const cont = cell(coach.id, wd, min - STEP)?.sig === c.sig
+                      const vis = visOf(c)
+                      const cont = visOf(cell(coach.id, wd, min - STEP)) === vis
                       // 휴원이 걸린 수업은 첫 칸에 지금 나오는 사람, 둘째 칸에 돌아올 사람을 적는다
-                      const second = cont && cell(coach.id, wd, min - 2 * STEP)?.sig !== c.sig
-                      const single = !cont && cell(coach.id, wd, min + STEP)?.sig !== c.sig
+                      const second = cont && visOf(cell(coach.id, wd, min - 2 * STEP)) !== vis
+                      const single = !cont && visOf(cell(coach.id, wd, min + STEP)) !== vis
                       const main = c.show.length ? slotLabel(c.show) + (c.temps.length ? ' (임시)' : '') : `${awayNames(c)} 휴원`
                       const note = c.leaves.length === 0 ? '' : c.show.length ? `↩ ${awayNames(c)} ${returnLabel(c.leaves[0])}` : returnLabel(c.leaves[0])
                       const text = cont ? (second ? note : '') : single && note && c.show.length ? `${main} ${note}` : main
@@ -404,14 +413,14 @@ export default function TimetableApp({ home, canEdit, solo = false }: { home: st
           target={target}
           coachName={data.coaches.find(c => c.id === target.coachId)?.name ?? ''}
           suggestions={data.members.filter(m => m.coach_id === target.coachId).map(m => m.name)}
-          slots={data.slots}
+          cellOf={m => cellAt(data.slots, away, target.coachId, target.weekday, m)}
           readOnly={!canEdit}
           viewYm={viewYm}
           leaveOps={leaveOps(target)}
           stateOf={n => lookup(target.coachId, n)}
           countOf={n => lessonOf(target.coachId, n)}
           onClose={() => setTarget(null)}
-          onSave={(cells) => { saveCells(target.coachId, target.weekday, cells); setTarget(null) }}
+          onSave={(cells, revert) => { saveCells(target.coachId, target.weekday, cells, revert); setTarget(null) }}
         />
       )}
     </Shell>
@@ -521,11 +530,11 @@ function LeavesList({ coaches, canEdit, tick, onChanged }: { coaches: TtCoach[];
 }
 
 /** 수업 넣기 / 이름 고치기 / 빼기 창 */
-function Editor({ target, coachName, suggestions, slots, readOnly, viewYm, leaveOps, stateOf, countOf, onClose, onSave }: {
-  target: Target; coachName: string; suggestions: string[]; slots: SlotMap
+function Editor({ target, coachName, suggestions, cellOf, readOnly, viewYm, leaveOps, stateOf, countOf, onClose, onSave }: {
+  target: Target; coachName: string; suggestions: string[]; cellOf: (min: number) => Cell | undefined
   readOnly: boolean; viewYm: number; leaveOps: LeaveOps; stateOf: (name: string) => PayState
   countOf: (name: string) => LessonCount | null
-  onClose: () => void; onSave: (cells: { start_min: number; names: string[] }[]) => void
+  onClose: () => void; onSave: (cells: CellEdit[], revert?: Revert) => void
 }) {
   const isNew = target.names.length === 0
   const [names, setNames] = useState<string[]>(target.names)
@@ -534,6 +543,7 @@ function Editor({ target, coachName, suggestions, slots, readOnly, viewYm, leave
   const [leaveFor, setLeaveFor] = useState<string | null>(null)   // 휴원 처리하려는 이름
   const [returnYm, setReturnYm] = useState<number | null>(null)
   const [subText, setSubText] = useState<Record<string, string>>({})
+  const [onlyTillReturn, setOnlyTillReturn] = useState(true)   // 쉬는 자리에 걸친 새 수업을 복귀 전까지만 넣을지
   const onLeave = (n: string) => target.leaves.some(l => l.name === n)
   const monthOptions = (from: number, count: number, keep?: number | null) => {
     const list: number[] = []
@@ -548,12 +558,18 @@ function Editor({ target, coachName, suggestions, slots, readOnly, viewYm, leave
     return confirm(`${lost.map(l => `${l.name}(${returnLabel(l)})`).join(', ')} 님이 돌아올 자리입니다.\n시간표에서 빼면 복귀하는 달에도 나타나지 않습니다. 그래도 뺄까요?`)
   }
 
-  // 새 수업이 뒤 칸의 다른 수업과 겹치지 않는 최대 길이
+  // 새 수업이 뒤 칸의 다른 수업과 겹치지 않는 최대 길이. 원래 회원이 쉬고 아무도 안 나오는 칸은 빈 칸처럼 쓸 수 있다.
   let room = 0
   if (isNew) {
-    for (let m = target.start; m < DAY_END && !slots[slotKey(target.coachId, target.weekday, m)]; m += STEP) room += STEP
+    for (let m = target.start; m < DAY_END && !cellOf(m)?.show.length; m += STEP) room += STEP
   }
   const useLength = isNew ? Math.min(length, room) : target.end - target.start
+  // 새 수업이 걸치는 쉬는 자리
+  const heldMins: number[] = []
+  if (isNew) for (let m = target.start; m < target.start + useLength; m += STEP) if (cellOf(m)) heldMins.push(m)
+  const heldLeaves = Array.from(new Set(heldMins.flatMap(m => cellOf(m)?.leaves ?? [])))
+  // 걸친 휴원 중 가장 먼저 돌아오는 달 (하나라도 복귀 미정이면 정할 수 없다)
+  const backYm = heldLeaves.length > 0 && heldLeaves.every(l => l.return_ym !== null) ? Math.min(...heldLeaves.map(l => l.return_ym as number)) : null
 
   const addName = () => {
     const parts = text.split(/[,\/]/).map(s => s.trim()).filter(Boolean)
@@ -569,7 +585,15 @@ function Editor({ target, coachName, suggestions, slots, readOnly, viewYm, leave
   }
   const save = () => {
     if (pending.length === 0 || !okToDrop(pending)) return
-    onSave(cellsFor(target.start, target.start + useLength, pending))
+    if (heldMins.length === 0) return onSave(cellsFor(target.start, target.start + useLength, pending))
+    // 쉬는 자리에 걸친 칸은 원래 이름을 남기고 그 위에 얹는다 (원래 회원이 돌아올 자리를 지운다)
+    const cells: CellEdit[] = [], back: CellEdit[] = []
+    for (let m = target.start; m < target.start + useLength; m += STEP) {
+      const base = cellOf(m)?.base ?? []
+      cells.push({ start_min: m, names: Array.from(new Set([...base, ...pending])) })
+      back.push({ start_min: m, names: base })
+    }
+    onSave(cells, backYm !== null && backYm > viewYm && onlyTillReturn ? { ym: backYm, cells: back } : undefined)
   }
   const addSub = (l: TtLeave) => {
     const v = (subText[l.id] ?? '').trim()
@@ -676,6 +700,23 @@ function Editor({ target, coachName, suggestions, slots, readOnly, viewYm, leave
         </div>
         {target.leaves.length > 0 && (
           <div className="tt-hint">여기에 넣는 이름은 정규 회원이라 {awayNames(target)} 님이 돌아온 뒤에도 같은 칸에 남습니다. 방학 동안만이면 위의 &quot;임시로 넣기&quot;를 쓰세요.</div>
+        )}
+
+        {heldLeaves.length > 0 && (
+          <div className="tt-leave" style={{ marginTop: 10, marginBottom: 0 }}>
+            <div>
+              이 수업은 <b>{toRanges(heldMins).map(([s, e]) => `${hhmm(s)}–${hhmm(e)}`).join(', ')}</b>에
+              {' '}{heldLeaves.map(l => `${l.name}(${returnLabel(l)})`).filter((v, i, a) => a.indexOf(v) === i).join(', ')} 님이 쉬는 자리와 겹칩니다.
+            </div>
+            {backYm !== null && backYm > viewYm ? (
+              <label className="tt-leave-row" style={{ cursor: 'pointer' }}>
+                <input type="checkbox" checked={onlyTillReturn} onChange={e => setOnlyTillReturn(e.target.checked)} />
+                <span>{ymLabel(backYm)} 복귀 전까지만 넣기 <span className="muted">(끄면 복귀한 뒤에도 같은 시간에 함께 남습니다)</span></span>
+              </label>
+            ) : (
+              <div className="muted" style={{ fontSize: '0.78rem' }}>복귀하는 달이 정해지지 않아 따로 뺄 때까지 계속 남습니다.</div>
+            )}
+          </div>
         )}
 
         {isNew && (
