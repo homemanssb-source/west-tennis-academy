@@ -551,6 +551,13 @@ function Editor({ target, coachName, suggestions, cellOf, readOnly, viewYm, leav
   const onLeave = (n: string) => target.leaves.some(l => l.name === n)
   // 누른 칸이 아무도 나오지 않는 쉬는 자리면, 그 시각부터 따로 새 수업을 넣을 수 있다
   const freeAt = !isNew && target.at !== undefined && cellOf(target.at)?.show.length === 0 ? target.at : null
+  // 이 쉬는 자리 안에서 새 수업을 시작할 수 있는 시각들
+  const freeStarts: number[] = []
+  if (freeAt !== null) for (let m = target.start; m < target.end; m += STEP) if (cellOf(m)?.show.length === 0) freeStarts.push(m)
+  // 새 수업의 시작 시각 (창에서 바꿀 수 있다)
+  const [newStart, setNewStart] = useState(target.start)
+  const start = isNew ? newStart : target.start
+  const startOptions = isNew ? SLOT_MINS.filter(m => m === start || !cellOf(m)?.show.length) : []
   const monthOptions = (from: number, count: number, keep?: number | null) => {
     const list: number[] = []
     for (let i = 0; i < count; i++) list.push(from + i)
@@ -567,12 +574,12 @@ function Editor({ target, coachName, suggestions, cellOf, readOnly, viewYm, leav
   // 새 수업이 뒤 칸의 다른 수업과 겹치지 않는 최대 길이. 원래 회원이 쉬고 아무도 안 나오는 칸은 빈 칸처럼 쓸 수 있다.
   let room = 0
   if (isNew) {
-    for (let m = target.start; m < DAY_END && !cellOf(m)?.show.length; m += STEP) room += STEP
+    for (let m = start; m < DAY_END && !cellOf(m)?.show.length; m += STEP) room += STEP
   }
   const useLength = isNew ? Math.min(length, room) : target.end - target.start
   // 새 수업이 걸치는 쉬는 자리
   const heldMins: number[] = []
-  if (isNew) for (let m = target.start; m < target.start + useLength; m += STEP) if (cellOf(m)) heldMins.push(m)
+  if (isNew) for (let m = start; m < start + useLength; m += STEP) if (cellOf(m)) heldMins.push(m)
   const heldLeaves = Array.from(new Set(heldMins.flatMap(m => cellOf(m)?.leaves ?? [])))
   // 걸친 휴원 중 가장 먼저 돌아오는 달 (하나라도 복귀 미정이면 정할 수 없다)
   const backYm = heldLeaves.length > 0 && heldLeaves.every(l => l.return_ym !== null) ? Math.min(...heldLeaves.map(l => l.return_ym as number)) : null
@@ -591,10 +598,10 @@ function Editor({ target, coachName, suggestions, cellOf, readOnly, viewYm, leav
   }
   const save = () => {
     if (pending.length === 0 || !okToDrop(pending)) return
-    if (heldMins.length === 0) return onSave(cellsFor(target.start, target.start + useLength, pending))
+    if (heldMins.length === 0) return onSave(cellsFor(start, start + useLength, pending))
     // 쉬는 자리에 걸친 칸은 원래 이름을 남기고 그 위에 얹는다 (원래 회원이 돌아올 자리를 지운다)
     const cells: CellEdit[] = [], back: CellEdit[] = []
-    for (let m = target.start; m < target.start + useLength; m += STEP) {
+    for (let m = start; m < start + useLength; m += STEP) {
       const base = cellOf(m)?.base ?? []
       cells.push({ start_min: m, names: Array.from(new Set([...base, ...pending])) })
       back.push({ start_min: m, names: base })
@@ -618,7 +625,7 @@ function Editor({ target, coachName, suggestions, cellOf, readOnly, viewYm, leav
           <div>
             <div style={{ fontWeight: 700 }}>{coachName} · {WEEKDAYS[target.weekday]}요일</div>
             <div className="muted" style={{ fontSize: '0.8rem' }}>
-              {hhmm(target.start)}–{hhmm(target.start + useLength)} ({useLength}분){pending.length > 1 ? ` · 그룹 ${pending.length}명` : ''}
+              {hhmm(start)}–{hhmm(start + useLength)} ({useLength}분){pending.length > 1 ? ` · 그룹 ${pending.length}명` : ''}
             </div>
           </div>
           <button className="tt-x" onClick={onClose} aria-label="닫기">×</button>
@@ -646,9 +653,14 @@ function Editor({ target, coachName, suggestions, cellOf, readOnly, viewYm, leav
         </div>
 
         {freeAt !== null && !readOnly && (
-          <button className="tt-btn primary" style={{ width: '100%', marginBottom: '0.75rem', whiteSpace: 'normal' }} onClick={() => onNewAt(freeAt)}>
-            {hhmm(freeAt)}부터 이 자리에 다른 수업 넣기
-          </button>
+          <div className="tt-leave" style={{ background: '#f0fdf4', borderColor: '#bbf7d0', color: '#14532d' }}>
+            <div><b>이 자리에 다른 수업 넣기</b> · 시작할 시각을 고르세요 <span className="muted">(다음 창에서도 바꿀 수 있습니다)</span></div>
+            <div className="tt-leave-row">
+              {freeStarts.map(m => (
+                <button key={m} className={'tt-btn' + (m === freeAt ? ' primary' : '')} onClick={() => onNewAt(m)}>{hhmm(m)}부터</button>
+              ))}
+            </div>
+          </div>
         )}
 
         {leaveFor && !readOnly && (
@@ -731,6 +743,14 @@ function Editor({ target, coachName, suggestions, cellOf, readOnly, viewYm, leav
           </div>
         )}
 
+        {isNew && (
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 10, flexWrap: 'wrap' }}>
+            <span className="muted" style={{ fontSize: '0.8rem' }}>시작 시각</span>
+            <select className="tt-select" value={start} onChange={e => setNewStart(Number(e.target.value))}>
+              {startOptions.map(m => <option key={m} value={m}>{hhmm(m)}{cellOf(m) ? ' (휴원 자리)' : ''}</option>)}
+            </select>
+          </div>
+        )}
         {isNew && (
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 10, flexWrap: 'wrap' }}>
             <span className="muted" style={{ fontSize: '0.8rem' }}>수업 길이</span>
