@@ -16,7 +16,10 @@ interface Data { coaches: TtCoach[]; slots: SlotMap; hours: HoursMap; members: {
   attended?: { coach_id: string; name: string; count: number }[]
 }
 /** 편집 대상: 같은 이름으로 이어진 칸 묶음(= 수업 하나) 또는 빈 칸 하나. names 는 시간표에 원래 적힌 이름(쉬는 회원 포함) */
-interface Target { coachId: string; weekday: number; start: number; end: number; names: string[]; leaves: TtLeave[] }
+interface Target { coachId: string; weekday: number; start: number; end: number; names: string[]; leaves: TtLeave[]
+  /** 실제로 누른 칸의 시각 (쉬는 자리 안에서 그 시각부터 새 수업을 넣을 때 쓴다) */
+  at?: number
+}
 type AwayMap = Record<string, TtLeave[]>
 /**
  * 그 달에 실제로 보이는 한 칸.
@@ -172,7 +175,7 @@ export default function TimetableApp({ home, canEdit, solo = false }: { home: st
     let start = min, end = min + STEP
     while (cellAt(data.slots, away, cId, weekday, start - STEP)?.sig === c.sig) start -= STEP
     while (cellAt(data.slots, away, cId, weekday, end)?.sig === c.sig) end += STEP
-    setTarget({ coachId: cId, weekday, start, end, names: c.base, leaves: c.leaves })
+    setTarget({ coachId: cId, weekday, start, end, names: c.base, leaves: c.leaves, at: min })
   }
 
   /** 휴원 넣기·고치기·취소. 끝나면 창을 닫고 시간표를 다시 불러온다. */
@@ -409,7 +412,7 @@ export default function TimetableApp({ home, canEdit, solo = false }: { home: st
 
       {target && (
         <Editor
-          key={`${target.coachId}|${target.weekday}|${target.start}`}
+          key={`${target.coachId}|${target.weekday}|${target.start}|${target.names.length ? 'edit' : 'new'}`}
           target={target}
           coachName={data.coaches.find(c => c.id === target.coachId)?.name ?? ''}
           suggestions={data.members.filter(m => m.coach_id === target.coachId).map(m => m.name)}
@@ -420,6 +423,7 @@ export default function TimetableApp({ home, canEdit, solo = false }: { home: st
           stateOf={n => lookup(target.coachId, n)}
           countOf={n => lessonOf(target.coachId, n)}
           onClose={() => setTarget(null)}
+          onNewAt={min => setTarget({ coachId: target.coachId, weekday: target.weekday, start: min, end: min + STEP, names: [], leaves: NO_LEAVES })}
           onSave={(cells, revert) => { saveCells(target.coachId, target.weekday, cells, revert); setTarget(null) }}
         />
       )}
@@ -503,14 +507,14 @@ function LeavesList({ coaches, canEdit, tick, onChanged }: { coaches: TtCoach[];
           <tbody>
             {rows.map(l => (
               <tr key={l.id}>
-                <td style={{ fontWeight: 700 }}>{l.name}</td>
-                <td>{coachName(l.coach_id)}</td>
-                <td>{WEEKDAYS[l.weekday]} {hhmm(l.start_min)}–{hhmm(l.end_min)}</td>
-                <td>{ymLabel(l.from_ym)}부터 {badge(l)}</td>
-                <td>{l.sub_names.length ? l.sub_names.join(', ') : <span className="muted">없음</span>}</td>
-                <td style={{ whiteSpace: 'normal' }}>{l.memo}</td>
+                <td className="who" style={{ fontWeight: 700 }}>{l.name}</td>
+                <td data-label="강사">{coachName(l.coach_id)}</td>
+                <td data-label="수업">{WEEKDAYS[l.weekday]} {hhmm(l.start_min)}–{hhmm(l.end_min)}</td>
+                <td data-label="쉬는 기간" className="wide">{ymLabel(l.from_ym)}부터 {badge(l)}</td>
+                <td data-label="임시" className="wide">{l.sub_names.length ? l.sub_names.join(', ') : <span className="muted">없음</span>}</td>
+                {l.memo ? <td data-label="메모" className="wide" style={{ whiteSpace: 'normal' }}>{l.memo}</td> : <td className="blank" />}
                 {canEdit && (
-                  <td>
+                  <td className="wide act">
                     {(l.return_ym === null || l.return_ym > nowYm) && <button className="tt-btn sm" onClick={() => comeBack(l)}>복귀 처리</button>}{' '}
                     <button className="tt-btn sm danger" onClick={() => cancel(l)}>기록 삭제</button>
                   </td>
@@ -530,11 +534,11 @@ function LeavesList({ coaches, canEdit, tick, onChanged }: { coaches: TtCoach[];
 }
 
 /** 수업 넣기 / 이름 고치기 / 빼기 창 */
-function Editor({ target, coachName, suggestions, cellOf, readOnly, viewYm, leaveOps, stateOf, countOf, onClose, onSave }: {
+function Editor({ target, coachName, suggestions, cellOf, readOnly, viewYm, leaveOps, stateOf, countOf, onClose, onNewAt, onSave }: {
   target: Target; coachName: string; suggestions: string[]; cellOf: (min: number) => Cell | undefined
   readOnly: boolean; viewYm: number; leaveOps: LeaveOps; stateOf: (name: string) => PayState
   countOf: (name: string) => LessonCount | null
-  onClose: () => void; onSave: (cells: CellEdit[], revert?: Revert) => void
+  onClose: () => void; onNewAt: (min: number) => void; onSave: (cells: CellEdit[], revert?: Revert) => void
 }) {
   const isNew = target.names.length === 0
   const [names, setNames] = useState<string[]>(target.names)
@@ -545,6 +549,8 @@ function Editor({ target, coachName, suggestions, cellOf, readOnly, viewYm, leav
   const [subText, setSubText] = useState<Record<string, string>>({})
   const [onlyTillReturn, setOnlyTillReturn] = useState(true)   // 쉬는 자리에 걸친 새 수업을 복귀 전까지만 넣을지
   const onLeave = (n: string) => target.leaves.some(l => l.name === n)
+  // 누른 칸이 아무도 나오지 않는 쉬는 자리면, 그 시각부터 따로 새 수업을 넣을 수 있다
+  const freeAt = !isNew && target.at !== undefined && cellOf(target.at)?.show.length === 0 ? target.at : null
   const monthOptions = (from: number, count: number, keep?: number | null) => {
     const list: number[] = []
     for (let i = 0; i < count; i++) list.push(from + i)
@@ -638,6 +644,12 @@ function Editor({ target, coachName, suggestions, cellOf, readOnly, viewYm, leav
             </span>
           ))}
         </div>
+
+        {freeAt !== null && !readOnly && (
+          <button className="tt-btn primary" style={{ width: '100%', marginBottom: '0.75rem', whiteSpace: 'normal' }} onClick={() => onNewAt(freeAt)}>
+            {hhmm(freeAt)}부터 이 자리에 다른 수업 넣기
+          </button>
+        )}
 
         {leaveFor && !readOnly && (
           <div className="tt-leave">
@@ -845,4 +857,18 @@ const CSS = `
 .tt-badge.soon { background: #fef3c7; color: #92400e; }
 .tt-badge.done { background: #dcfce7; color: #166534; }
 @media (max-width: 640px) { .tt-body { padding: 0.75rem 0.5rem 3rem; } .tt-table { font-size: 0.7rem; } .tt-table th.time { width: 2.9rem; } }
+/* 좁은 화면에서는 휴원·임시 목록을 표 대신 한 사람씩 묶어 보여 준다 */
+@media (max-width: 640px) {
+  .tt-table.list, .tt-table.list tbody { display: block; }
+  .tt-table.list thead { display: none; }
+  .tt-table.list tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 0.75rem 0.875rem; border-bottom: 1px solid #f3f4f6; }
+  .tt-table.list tr:last-child { border-bottom: 0; }
+  .tt-table.list td { display: block; height: auto; border: 0; padding: 0; text-align: left; white-space: normal; overflow: visible; font-size: 0.85rem; }
+  .tt-table.list td.who { font-size: 0.95rem; }
+  .tt-table.list td.wide { flex-basis: 100%; }
+  .tt-table.list td.blank { display: none; }
+  .tt-table.list td.act { margin-top: 4px; }
+  .tt-table.list td[data-label]::before { content: attr(data-label); color: #9ca3af; font-weight: 500; margin-right: 6px; }
+  .tt-table.list td[colspan] { flex-basis: 100%; text-align: center; }
+}
 `
